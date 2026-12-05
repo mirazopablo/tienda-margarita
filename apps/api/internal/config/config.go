@@ -7,21 +7,25 @@ import (
 
 // Config holds runtime configuration loaded from environment variables.
 type Config struct {
-	Port        string
-	DatabaseURL string
-	JWTSecret   string
-	UploadDir   string
-	CORSOrigin  string
+	Port             string
+	DatabaseURL      string
+	JWTSecret        string
+	UploadDir        string
+	CORSOrigin       string
+	TelegramBotToken string
+	TelegramChatID   string
 }
 
 // Load reads environment variables and validates required settings.
 func Load() (Config, error) {
 	cfg := Config{
-		Port:        getEnvOrDefault("PORT", "8080"),
-		DatabaseURL: os.Getenv("DATABASE_URL"),
-		JWTSecret:   os.Getenv("JWT_SECRET"),
-		UploadDir:   getEnvOrDefault("UPLOAD_DIR", "./uploads"),
-		CORSOrigin:  getEnvOrDefault("CORS_ORIGIN", "http://localhost:3000"),
+		Port:             getEnvOrDefault("PORT", "8080"),
+		DatabaseURL:      os.Getenv("DATABASE_URL"),
+		JWTSecret:        os.Getenv("JWT_SECRET"),
+		UploadDir:        getEnvOrDefault("UPLOAD_DIR", "./uploads"),
+		CORSOrigin:       getEnvOrDefault("CORS_ORIGIN", "http://localhost:3000"),
+		TelegramBotToken: os.Getenv("TELEGRAM_BOT_TOKEN"),
+		TelegramChatID:   os.Getenv("TELEGRAM_CHAT_ID"),
 	}
 
 	if cfg.DatabaseURL == "" {
@@ -40,4 +44,3 @@ func getEnvOrDefault(key, fallback string) string {
 	}
 	return fallback
 }
-

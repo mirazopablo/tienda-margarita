@@ -10,6 +10,7 @@ type OrderStatus string
 
 const (
 	OrderStatusPendingTransfer OrderStatus = "pending_transfer"
+	OrderStatusReceiptUploaded OrderStatus = "receipt_uploaded"
 	OrderStatusPaid            OrderStatus = "paid"
 	OrderStatusPreparing       OrderStatus = "preparing"
 	OrderStatusShipped         OrderStatus = "shipped"
@@ -24,6 +25,20 @@ const (
 	DeliveryPickup   DeliveryType = "pickup"
 	DeliveryShipping DeliveryType = "shipping"
 )
+
+// User represents either an admin operator or a passwordless client buyer.
+type User struct {
+	ID           string    `json:"id"`
+	Email        string    `json:"email"`
+	Name         string    `json:"name"`
+	DNI          *string   `json:"dni,omitempty"`
+	Phone        string    `json:"phone"`
+	Address      string    `json:"address"`
+	Role         string    `json:"role"`
+	PasswordHash *string   `json:"-"`
+	IsActive     bool      `json:"is_active"`
+	CreatedAt    time.Time `json:"created_at"`
+}
 
 // StoreSettings holds operational details editable from the admin panel.
 type StoreSettings struct {
@@ -87,21 +102,27 @@ type ProductImage struct {
 
 // Order represents a customer purchase.
 type Order struct {
-	ID              string       `json:"id"`
-	OrderNumber     string       `json:"order_number"`
-	CustomerName    string       `json:"customer_name"`
-	CustomerEmail   string       `json:"customer_email"`
-	CustomerPhone   string       `json:"customer_phone"`
-	DeliveryType    DeliveryType `json:"delivery_type"`
-	ShippingAddress string       `json:"shipping_address,omitempty"`
-	CustomerNotes   string       `json:"customer_notes,omitempty"`
-	PaymentMethod   string       `json:"payment_method"`
-	Status          OrderStatus  `json:"status"`
-	TotalCents      int64        `json:"total_cents"`
-	AdminNotes      string       `json:"admin_notes,omitempty"`
-	Items           []OrderItem  `json:"items,omitempty"`
-	CreatedAt       time.Time    `json:"created_at"`
-	UpdatedAt       time.Time    `json:"updated_at"`
+	ID                 string       `json:"id"`
+	OrderNumber        string       `json:"order_number"`
+	CustomerID         *string      `json:"customer_id,omitempty"`
+	CustomerName       string       `json:"customer_name"`
+	CustomerDNI        string       `json:"customer_dni,omitempty"`
+	CustomerEmail      string       `json:"customer_email"`
+	CustomerPhone      string       `json:"customer_phone"`
+	DeliveryType       DeliveryType `json:"delivery_type"`
+	ShippingAddress    string       `json:"shipping_address,omitempty"`
+	CustomerNotes      string       `json:"customer_notes,omitempty"`
+	PaymentMethod      string       `json:"payment_method"`
+	Status             OrderStatus  `json:"status"`
+	TotalCents         int64        `json:"total_cents"`
+	TransferSenderName string       `json:"transfer_sender_name,omitempty"`
+	ReceiptURL         string       `json:"receipt_url,omitempty"`
+	ReceiptUploadedAt  *time.Time   `json:"receipt_uploaded_at,omitempty"`
+	PaidAt             *time.Time   `json:"paid_at,omitempty"`
+	AdminNotes         string       `json:"admin_notes,omitempty"`
+	Items              []OrderItem  `json:"items,omitempty"`
+	CreatedAt          time.Time    `json:"created_at"`
+	UpdatedAt          time.Time    `json:"updated_at"`
 }
 
 // OrderItem stores an immutable snapshot of a purchased variant.
@@ -115,4 +136,3 @@ type OrderItem struct {
 	Quantity                  int             `json:"quantity"`
 	SubtotalCents             int64           `json:"subtotal_cents"`
 }
-
