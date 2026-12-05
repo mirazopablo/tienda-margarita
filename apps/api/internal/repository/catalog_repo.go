@@ -1,0 +1,218 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"tiendas-multiples/api/internal/domain"
+)
+
+var ErrNotFound = errors.New("record not found")
+
+// CatalogRepository handles read queries for public storefront endpoints.
+type CatalogRepository struct {
+	pool *pgxpool.Pool
+}
+
+// NewCatalogRepository creates a CatalogRepository backed by pgxpool.
+func NewCatalogRepository(pool *pgxpool.Pool) *CatalogRepository {
+	return &CatalogRepository{pool: pool}
+}
+
+func (r *CatalogRepository) GetStoreSettings(ctx context.Context) (domain.StoreSettings, error) {
+	var s domain.StoreSettings
+	err := r.pool.QueryRow(ctx, `
+		SELECT store_name, whatsapp_number, bank_name, bank_account_holder,
+		       bank_cbu_cvu, bank_alias, transfer_instructions, updated_at
+		FROM store_settings
+		WHERE id = 1
+	`).Scan(
+		&s.StoreName,
+		&s.WhatsAppNumber,
+		&s.BankName,
+		&s.BankAccountHolder,
+		&s.BankCBUCVU,
+		&s.BankAlias,
+		&s.TransferInstructions,
+		&s.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.StoreSettings{}, ErrNotFound
+	}
+	return s, err
+}
+
+func (r *CatalogRepository) ListCategories(ctx context.Context) ([]domain.Category, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, name, slug, parent_id, sort_order, is_active, created_at
+		FROM categories
+		WHERE is_active = TRUE
+		ORDER BY sort_order ASC, name ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	categories := make([]domain.Category, 0)
+	for rows.Next() {
+		var c domain.Category
+		if err := rows.Scan(&c.ID, &c.Name, &c.Slug, &c.ParentID, &c.SortOrder, &c.IsActive, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		categories = append(categories, c)
+	}
+	return categories, rows.Err()
+}
+
+func (r *CatalogRepository) ListProducts(ctx context.Context, categoryID string, searchQuery string) ([]domain.Product, error) {
+	var args []any
+	var conditions []string
+	conditions = append(conditions, "is_active = TRUE")
+
+	if categoryID != "" {
+		args = append(args, categoryID)
+		conditions = append(conditions, fmt.Sprintf("category_id = $%d", len(args)))
+	}
+	if q := strings.TrimSpace(searchQuery); q != "" {
+		args = append(args, "%"+q+"%")
+		conditions = append(conditions, fmt.Sprintf("(name ILIKE $%d OR description ILIKE $%d)", len(args), len(args)))
+	}
+
+	query := fmt.Sprintf(`
+		SELECT id, category_id, name, slug, description, is_active, created_at, updated_at
+		FROM products
+		WHERE %s
+		ORDER BY created_at DESC, name ASC
+	`, strings.Join(conditions, " AND "))
+
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	products := make([]domain.Product, 0)
+	productIDs := make([]string, 0)
+	indexByID := make(map[string]int)
+
+	for rows.Next() {
+		var p domain.Product
+		if err := rows.Scan(&p.ID, &p.CategoryID, &p.Name, &p.Slug, &p.Description, &p.IsActive, &p.CreatedAt, &p.UpdatedAt); err != nil {
+			return nil, err
+		}
+		p.Variants = []domain.ProductVariant{}
+		p.Images = []domain.ProductImage{}
+		indexByID[p.ID] = len(products)
+		productIDs = append(productIDs, p.ID)
+		products = append(products, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(productIDs) == 0 {
+		return products, nil
+	}
+
+	if err := r.attachVariants(ctx, productIDs, products, indexByID); err != nil {
+		return nil, err
+	}
+	if err := r.attachImages(ctx, productIDs, products, indexByID); err != nil {
+		return nil, err
+	}
+
+	return products, nil
+}
+
+func (r *CatalogRepository) GetProductBySlug(ctx context.Context, slug string) (domain.Product, error) {
+	var p domain.Product
+	err := r.pool.QueryRow(ctx, `
+		SELECT id, category_id, name, slug, description, is_active, created_at, updated_at
+		FROM products
+		WHERE slug = $1 AND is_active = TRUE
+	`, slug).Scan(&p.ID, &p.CategoryID, &p.Name, &p.Slug, &p.Description, &p.IsActive, &p.CreatedAt, &p.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Product{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.Product{}, err
+	}
+
+	p.Variants = []domain.ProductVariant{}
+	p.Images = []domain.ProductImage{}
+	products := []domain.Product{p}
+	indexByID := map[string]int{p.ID: 0}
+
+	if err := r.attachVariants(ctx, []string{p.ID}, products, indexByID); err != nil {
+		return domain.Product{}, err
+	}
+	if err := r.attachImages(ctx, []string{p.ID}, products, indexByID); err != nil {
+		return domain.Product{}, err
+	}
+
+	return products[0], nil
+}
+
+func (r *CatalogRepository) attachVariants(
+	ctx context.Context,
+	productIDs []string,
+	products []domain.Product,
+	indexByID map[string]int,
+) error {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, product_id, sku, price_cents, stock, attributes, is_active, created_at, updated_at
+		FROM product_variants
+		WHERE product_id = ANY($1) AND is_active = TRUE
+		ORDER BY price_cents ASC, sku ASC
+	`, productIDs)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var v domain.ProductVariant
+		if err := rows.Scan(&v.ID, &v.ProductID, &v.SKU, &v.PriceCents, &v.Stock, &v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt); err != nil {
+			return err
+		}
+		if idx, ok := indexByID[v.ProductID]; ok {
+			products[idx].Variants = append(products[idx].Variants, v)
+		}
+	}
+	return rows.Err()
+}
+
+func (r *CatalogRepository) attachImages(
+	ctx context.Context,
+	productIDs []string,
+	products []domain.Product,
+	indexByID map[string]int,
+) error {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, product_id, variant_id, url, alt_text, sort_order
+		FROM product_images
+		WHERE product_id = ANY($1)
+		ORDER BY sort_order ASC
+	`, productIDs)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var img domain.ProductImage
+		if err := rows.Scan(&img.ID, &img.ProductID, &img.VariantID, &img.URL, &img.AltText, &img.SortOrder); err != nil {
+			return err
+		}
+		if idx, ok := indexByID[img.ProductID]; ok {
+			products[idx].Images = append(products[idx].Images, img)
+		}
+	}
+	return rows.Err()
+}
+

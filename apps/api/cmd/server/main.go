@@ -12,8 +12,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"tiendas-multiples/api/internal/auth"
 	"tiendas-multiples/api/internal/config"
+	"tiendas-multiples/api/internal/handler"
 	"tiendas-multiples/api/internal/middleware"
+	"tiendas-multiples/api/internal/notify"
+	"tiendas-multiples/api/internal/repository"
 	"tiendas-multiples/api/internal/storage"
 )
 
@@ -36,9 +40,24 @@ func main() {
 		log.Fatalf("database ping error: %v", err)
 	}
 
-	if _, err := storage.NewLocalStorage(cfg.UploadDir); err != nil {
+	store, err := storage.NewLocalStorage(cfg.UploadDir)
+	if err != nil {
 		log.Fatalf("storage init error: %v", err)
 	}
+
+	notifier := notify.NewTelegramNotifier(cfg.TelegramBotToken, cfg.TelegramChatID)
+	if notifier.Enabled() {
+		log.Println("Telegram bot notifications enabled")
+	}
+
+	catalogRepo := repository.NewCatalogRepository(pool)
+	catalogAdminRepo := repository.NewCatalogAdminRepository(pool)
+	orderRepo := repository.NewOrderRepository(pool)
+
+	catalogHandler := handler.NewCatalogHandler(catalogRepo)
+	catalogAdminHandler := handler.NewCatalogAdminHandler(catalogAdminRepo, store)
+	orderHandler := handler.NewOrderHandler(orderRepo, store, notifier)
+	adminHandler := handler.NewAdminHandler(orderRepo, cfg.JWTSecret)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -48,6 +67,40 @@ func main() {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+
+	// Public catalog & store endpoints
+	mux.HandleFunc("GET /api/v1/store/settings", catalogHandler.GetStoreSettings)
+	mux.HandleFunc("GET /api/v1/categories", catalogHandler.ListCategories)
+	mux.HandleFunc("GET /api/v1/products", catalogHandler.ListProducts)
+	mux.HandleFunc("GET /api/v1/products/{slug}", catalogHandler.GetProductBySlug)
+
+	// Public checkout & receipt upload endpoints
+	mux.HandleFunc("POST /api/v1/orders", orderHandler.CreateOrder)
+	mux.HandleFunc("GET /api/v1/orders/{orderNumber}", orderHandler.GetPublicOrder)
+	mux.HandleFunc("POST /api/v1/orders/{orderNumber}/receipt", orderHandler.UploadReceipt)
+
+	// Admin auth (public login/logout)
+	mux.HandleFunc("POST /api/v1/admin/auth/login", adminHandler.Login)
+	mux.HandleFunc("POST /api/v1/admin/auth/logout", adminHandler.Logout)
+
+	// Admin protected routes
+	adminMux := http.NewServeMux()
+	adminMux.HandleFunc("GET /api/v1/admin/auth/me", adminHandler.Me)
+	adminMux.HandleFunc("GET /api/v1/admin/orders", adminHandler.ListOrders)
+	adminMux.HandleFunc("PATCH /api/v1/admin/orders/{id}/status", adminHandler.UpdateOrderStatus)
+	adminMux.HandleFunc("PUT /api/v1/admin/store/settings", adminHandler.UpdateStoreSettings)
+	adminMux.HandleFunc("GET /api/v1/admin/categories", catalogAdminHandler.ListCategories)
+	adminMux.HandleFunc("POST /api/v1/admin/categories", catalogAdminHandler.CreateCategory)
+	adminMux.HandleFunc("DELETE /api/v1/admin/categories/{id}", catalogAdminHandler.DeleteCategory)
+	adminMux.HandleFunc("GET /api/v1/admin/products", catalogAdminHandler.ListProducts)
+	adminMux.HandleFunc("POST /api/v1/admin/products", catalogAdminHandler.CreateProduct)
+	adminMux.HandleFunc("PUT /api/v1/admin/products/{id}", catalogAdminHandler.UpdateProduct)
+	adminMux.HandleFunc("DELETE /api/v1/admin/products/{id}", catalogAdminHandler.DeleteProduct)
+	adminMux.HandleFunc("POST /api/v1/admin/products/{id}/variants", catalogAdminHandler.AddVariant)
+	adminMux.HandleFunc("PATCH /api/v1/admin/variants/{id}", catalogAdminHandler.UpdateVariant)
+	adminMux.HandleFunc("POST /api/v1/admin/uploads", catalogAdminHandler.UploadImage)
+	adminMux.HandleFunc("POST /api/v1/admin/products/{id}/images", catalogAdminHandler.AttachProductImage)
+	mux.Handle("/api/v1/admin/", auth.RequireAdmin(cfg.JWTSecret, adminMux))
 
 	fileServer := http.FileServer(http.Dir(cfg.UploadDir))
 	mux.Handle("GET /uploads/", http.StripPrefix("/uploads/", fileServer))
@@ -79,4 +132,3 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
 }
-
