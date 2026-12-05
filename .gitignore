@@ -1,0 +1,30 @@
+# Local documentation & secrets (never commit)
+markdown/
+secrets/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.csr
+
+# Dependencies & build artifacts
+node_modules/
+.next/
+out/
+dist/
+build/
+coverage/
+
+# Go binaries & local uploads
+apps/api/bin/
+apps/api/tmp/
+apps/api/uploads/*
+!apps/api/uploads/.gitkeep
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
