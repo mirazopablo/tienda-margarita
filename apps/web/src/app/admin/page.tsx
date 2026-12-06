@@ -1,0 +1,682 @@
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { AdminCatalogTab } from "@/components/AdminCatalogTab";
+import { storeConfig } from "@/config/store.config";
+import {
+  adminGetMe,
+  adminListOrders,
+  adminLogout,
+  adminUpdateOrderStatus,
+  adminUpdateStoreSettings,
+  getStoreSettings,
+  resolveAssetUrl,
+} from "@/services/api";
+import {
+  formatPriceCents,
+  type AdminUser,
+  type Order,
+  type OrderStatus,
+  type StoreSettings,
+} from "@/types/store";
+
+const STATUS_LABELS: Record<OrderStatus, string> = {
+  pending_transfer: "Esperando transferencia",
+  receipt_uploaded: "Comprobante en revisión",
+  paid: "Pago confirmado",
+  preparing: "En preparación",
+  ready_for_pickup: "Listo para retirar",
+  shipped: "Enviado",
+  cancelled: "Cancelado",
+};
+
+const FILTER_OPTIONS: { value: string; label: string }[] = [
+  { value: "all", label: "Todos" },
+  { value: "receipt_uploaded", label: "Por revisar" },
+  { value: "pending_transfer", label: "Sin comprobante" },
+  { value: "paid", label: "Pagados" },
+  { value: "preparing", label: "En preparación" },
+  { value: "shipped", label: "Enviados" },
+  { value: "cancelled", label: "Cancelados" },
+];
+
+function normalizeWhatsAppPhone(rawPhone: string): string | null {
+  let digits = rawPhone.replace(/\D/g, "");
+  if (!digits) return null;
+  if (digits.startsWith("0")) {
+    digits = digits.slice(1);
+  }
+  if (digits.length === 10 && !digits.startsWith("54")) {
+    digits = `549${digits}`;
+  }
+  return digits;
+}
+
+function buildCustomerWhatsAppUrl(order: Order, storeName: string): string | null {
+  const phone = normalizeWhatsAppPhone(order.customer_phone);
+  if (!phone) return null;
+
+  const totalFormatted = formatPriceCents(
+    order.total_cents,
+    storeConfig.locale,
+    storeConfig.currency,
+  );
+  const firstName = order.customer_name.trim().split(/\s+/)[0] || "Hola";
+
+  const statusMessages: Record<OrderStatus, string> = {
+    pending_transfer: `¡Hola ${firstName}! Recibimos tu pedido ${order.order_number} en ${storeName}. Cuando realices la transferencia por ${totalFormatted}, recordá adjuntarnos el comprobante.`,
+    receipt_uploaded: `¡Hola ${firstName}! Recibimos tu comprobante del pedido ${order.order_number} en ${storeName}. Lo estamos verificando y te avisamos ni bien quede confirmado.`,
+    paid: `¡Hola ${firstName}! Confirmamos el pago de tu pedido ${order.order_number} en ${storeName}. ¡Ya lo estamos preparando!`,
+    preparing: `¡Hola ${firstName}! Tu pedido ${order.order_number} en ${storeName} ya está en preparación.`,
+    ready_for_pickup: `¡Hola ${firstName}! Tu pedido ${order.order_number} en ${storeName} ya está listo para retirar.`,
+    shipped: `¡Hola ${firstName}! Tu pedido ${order.order_number} en ${storeName} ya fue despachado.`,
+    cancelled: `¡Hola ${firstName}! Te avisamos que tu pedido ${order.order_number} en ${storeName} fue cancelado. Cualquier consulta escribinos por acá.`,
+  };
+
+  return `https://wa.me/${phone}?text=${encodeURIComponent(statusMessages[order.status])}`;
+}
+
+export default function AdminDashboardPage() {
+  const router = useRouter();
+  const [user, setUser] = useState<AdminUser | null>(null);
+  const [loadingAuth, setLoadingAuth] = useState(true);
+  const [activeTab, setActiveTab] = useState<"orders" | "catalog" | "settings">(
+    "orders",
+  );
+
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [loadingOrders, setLoadingOrders] = useState(false);
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+
+  const [settings, setSettings] = useState<Omit<StoreSettings, "updated_at">>({
+    store_name: "",
+    whatsapp_number: "",
+    bank_name: "",
+    bank_account_holder: "",
+    bank_cbu_cvu: "",
+    bank_alias: "",
+    transfer_instructions: "",
+  });
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsSaved, setSettingsSaved] = useState(false);
+
+  const loadOrders = useCallback(async (filter: string) => {
+    setLoadingOrders(true);
+    try {
+      const data = await adminListOrders(filter);
+      setOrders(data);
+    } finally {
+      setLoadingOrders(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    async function init() {
+      try {
+        const me = await adminGetMe();
+        if (!active) return;
+        setUser(me);
+        const [initialOrders, currentSettings] = await Promise.all([
+          adminListOrders("all"),
+          getStoreSettings(),
+        ]);
+        if (!active) return;
+        setOrders(initialOrders);
+        setSettings({
+          store_name: currentSettings.store_name,
+          whatsapp_number: currentSettings.whatsapp_number,
+          bank_name: currentSettings.bank_name,
+          bank_account_holder: currentSettings.bank_account_holder,
+          bank_cbu_cvu: currentSettings.bank_cbu_cvu,
+          bank_alias: currentSettings.bank_alias,
+          transfer_instructions: currentSettings.transfer_instructions,
+        });
+      } catch {
+        if (active) {
+          router.replace("/admin/login");
+        }
+      } finally {
+        if (active) {
+          setLoadingAuth(false);
+        }
+      }
+    }
+    void init();
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
+  async function handleFilterChange(filter: string) {
+    setStatusFilter(filter);
+    await loadOrders(filter);
+  }
+
+  async function handleStatusAction(orderId: string, nextStatus: OrderStatus) {
+    setUpdatingOrderId(orderId);
+    try {
+      await adminUpdateOrderStatus(orderId, nextStatus);
+      await loadOrders(statusFilter);
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  }
+
+  async function handleSaveSettings(e: FormEvent) {
+    e.preventDefault();
+    setSavingSettings(true);
+    setSettingsSaved(false);
+    try {
+      await adminUpdateStoreSettings(settings);
+      setSettingsSaved(true);
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function handleLogout() {
+    await adminLogout();
+    router.replace("/admin/login");
+  }
+
+  if (loadingAuth) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted">
+        Verificando sesión...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return null;
+  }
+
+  return (
+    <div className="min-h-screen bg-background">
+      <header className="border-b border-border bg-surface">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4">
+          <div>
+            <span className="text-xs font-semibold uppercase tracking-widest text-secondary">
+              Backoffice
+            </span>
+            <h1 className="text-2xl font-bold text-foreground">
+              {settings.store_name || storeConfig.storeName}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-3 text-xs">
+            <span className="hidden text-muted sm:inline">{user.email}</span>
+            <Link
+              href="/"
+              className="rounded-md border border-border px-3 py-1.5 hover:bg-subtle"
+            >
+              Ver tienda
+            </Link>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="rounded-md border border-border px-3 py-1.5 text-muted hover:bg-subtle hover:text-foreground"
+            >
+              Salir
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl px-4 py-8">
+        <div className="flex gap-2 border-b border-border pb-4">
+          <button
+            type="button"
+            onClick={() => setActiveTab("orders")}
+            className={`rounded-theme px-4 py-2 text-sm font-semibold ${
+              activeTab === "orders"
+                ? "bg-primary text-primary-foreground"
+                : "bg-surface text-foreground border border-border hover:bg-subtle"
+            }`}
+          >
+            Órdenes y Comprobantes
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("catalog")}
+            className={`rounded-theme px-4 py-2 text-sm font-semibold ${
+              activeTab === "catalog"
+                ? "bg-primary text-primary-foreground"
+                : "bg-surface text-foreground border border-border hover:bg-subtle"
+            }`}
+          >
+            Catálogo
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("settings")}
+            className={`rounded-theme px-4 py-2 text-sm font-semibold ${
+              activeTab === "settings"
+                ? "bg-primary text-primary-foreground"
+                : "bg-surface text-foreground border border-border hover:bg-subtle"
+            }`}
+          >
+            Datos Bancarios y Tienda
+          </button>
+        </div>
+
+        {activeTab === "orders" && (
+          <section className="mt-6 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-2">
+                {FILTER_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => handleFilterChange(opt.value)}
+                    className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold ${
+                      statusFilter === opt.value
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-surface text-foreground hover:bg-subtle"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => loadOrders(statusFilter)}
+                className="rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium hover:bg-subtle"
+              >
+                Actualizar
+              </button>
+            </div>
+
+            {loadingOrders ? (
+              <p className="py-10 text-center text-sm text-muted">
+                Cargando órdenes...
+              </p>
+            ) : orders.length === 0 ? (
+              <div className="rounded-theme border border-border bg-surface p-10 text-center text-sm text-muted">
+                No hay órdenes en este estado.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {orders.map((order) => (
+                  <article
+                    key={order.id}
+                    className="grid gap-6 rounded-theme border border-border bg-surface p-6 lg:grid-cols-12"
+                  >
+                    <div className="space-y-3 lg:col-span-7">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <h2 className="text-xl font-bold">
+                          {order.order_number}
+                        </h2>
+                        <span className="rounded-full border border-border bg-subtle px-3 py-0.5 text-xs font-semibold">
+                          {STATUS_LABELS[order.status]}
+                        </span>
+                        <span className="text-xs text-muted">
+                          {new Date(order.created_at).toLocaleString("es-AR")}
+                        </span>
+                      </div>
+
+                      <div className="grid gap-1 text-xs text-muted sm:grid-cols-2">
+                        <p>
+                          Cliente:{" "}
+                          <strong className="text-foreground">
+                            {order.customer_name}
+                          </strong>
+                        </p>
+                        <p>
+                          Tel:{" "}
+                          <strong className="text-foreground">
+                            {order.customer_phone}
+                          </strong>
+                        </p>
+                        {order.customer_dni && (
+                          <p>
+                            DNI:{" "}
+                            <strong className="text-foreground">
+                              {order.customer_dni}
+                            </strong>
+                          </p>
+                        )}
+                        <p>
+                          Entrega:{" "}
+                          <strong className="text-foreground">
+                            {order.delivery_type === "pickup"
+                              ? "Retiro en tienda"
+                              : `Envío: ${order.shipping_address}`}
+                          </strong>
+                        </p>
+                      </div>
+
+                      <ul className="divide-y divide-border rounded-md border border-border bg-background px-3 py-1 text-xs">
+                        {order.items?.map((item) => (
+                          <li
+                            key={item.id}
+                            className="flex items-center justify-between py-2"
+                          >
+                            <span>
+                              {item.quantity}x {item.product_name_snapshot}
+                            </span>
+                            <span className="font-semibold">
+                              {formatPriceCents(
+                                item.subtotal_cents,
+                                storeConfig.locale,
+                                storeConfig.currency,
+                              )}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+
+                      <p className="text-base font-bold text-foreground">
+                        Total:{" "}
+                        {formatPriceCents(
+                          order.total_cents,
+                          storeConfig.locale,
+                          storeConfig.currency,
+                        )}
+                      </p>
+
+                      <div className="flex flex-wrap gap-2 pt-2">
+                        {(order.status === "pending_transfer" ||
+                          order.status === "receipt_uploaded") && (
+                          <button
+                            type="button"
+                            disabled={updatingOrderId === order.id}
+                            onClick={() => handleStatusAction(order.id, "paid")}
+                            className="rounded-md bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
+                          >
+                            Confirmar pago
+                          </button>
+                        )}
+                        {order.status === "paid" && (
+                          <button
+                            type="button"
+                            disabled={updatingOrderId === order.id}
+                            onClick={() =>
+                              handleStatusAction(order.id, "preparing")
+                            }
+                            className="rounded-md bg-secondary px-3.5 py-2 text-xs font-semibold text-secondary-foreground hover:opacity-90 disabled:opacity-50"
+                          >
+                            Marcar en preparación
+                          </button>
+                        )}
+                        {order.status === "preparing" && (
+                          <button
+                            type="button"
+                            disabled={updatingOrderId === order.id}
+                            onClick={() =>
+                              handleStatusAction(
+                                order.id,
+                                order.delivery_type === "pickup"
+                                  ? "ready_for_pickup"
+                                  : "shipped",
+                              )
+                            }
+                            className="rounded-md bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
+                          >
+                            {order.delivery_type === "pickup"
+                              ? "Listo para retirar"
+                              : "Marcar enviado"}
+                          </button>
+                        )}
+                        {order.status !== "cancelled" &&
+                          order.status !== "shipped" &&
+                          order.status !== "ready_for_pickup" && (
+                            <button
+                              type="button"
+                              disabled={updatingOrderId === order.id}
+                              onClick={() =>
+                                handleStatusAction(order.id, "cancelled")
+                              }
+                              className="rounded-md border border-red-300 px-3.5 py-2 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+                            >
+                              Cancelar y devolver stock
+                            </button>
+                          )}
+                        {(() => {
+                          const waUrl = buildCustomerWhatsAppUrl(
+                            order,
+                            settings.store_name || storeConfig.storeName,
+                          );
+                          if (!waUrl) return null;
+                          return (
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="rounded-md border border-primary/40 bg-subtle px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-accent-soft"
+                            >
+                              Avisar por WhatsApp
+                            </a>
+                          );
+                        })()}
+                      </div>
+                    </div>
+
+                    {/* Triangulation Panel */}
+                    <div className="rounded-md border border-border bg-background p-4 lg:col-span-5">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-muted">
+                        Triangulación de pago
+                      </p>
+                      <p className="mt-2 text-xs text-muted">
+                        Titular declarado:{" "}
+                        <strong className="text-foreground">
+                          {order.transfer_sender_name || "No declarado aún"}
+                        </strong>
+                      </p>
+
+                      {order.receipt_url ? (
+                        <div className="mt-3 space-y-2">
+                          <a
+                            href={resolveAssetUrl(order.receipt_url)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="relative block aspect-4/3 overflow-hidden rounded-md border border-border bg-surface"
+                          >
+                            <Image
+                              src={resolveAssetUrl(order.receipt_url)}
+                              alt={`Comprobante ${order.order_number}`}
+                              fill
+                              unoptimized
+                              className="object-contain"
+                            />
+                          </a>
+                          <a
+                            href={resolveAssetUrl(order.receipt_url)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block text-center text-xs text-primary underline"
+                          >
+                            Abrir comprobante en nueva pestaña
+                          </a>
+                        </div>
+                      ) : (
+                        <div className="mt-4 flex h-36 items-center justify-center rounded-md border border-dashed border-border text-xs text-muted">
+                          Sin comprobante adjunto todavía
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeTab === "catalog" && <AdminCatalogTab />}
+
+        {activeTab === "settings" && (
+          <section className="mt-6 max-w-2xl rounded-theme border border-border bg-surface p-6">
+            <h2 className="text-2xl font-bold">
+              Datos bancarios y contacto de la tienda
+            </h2>
+            <p className="mt-1 text-xs text-muted">
+              Estos datos se muestran automáticamente al finalizar la compra.
+            </p>
+
+            <form onSubmit={handleSaveSettings} className="mt-6 space-y-4">
+              {settingsSaved && (
+                <div className="rounded-md border border-primary/30 bg-subtle px-3 py-2 text-xs text-foreground">
+                  Configuración guardada correctamente en PostgreSQL.
+                </div>
+              )}
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="set-store-name"
+                    className="block text-xs font-medium text-muted"
+                  >
+                    Nombre de la tienda
+                  </label>
+                  <input
+                    id="set-store-name"
+                    type="text"
+                    required
+                    value={settings.store_name}
+                    onChange={(e) =>
+                      setSettings({ ...settings, store_name: e.target.value })
+                    }
+                    className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="set-whatsapp"
+                    className="block text-xs font-medium text-muted"
+                  >
+                    WhatsApp (ej. 54911...)
+                  </label>
+                  <input
+                    id="set-whatsapp"
+                    type="text"
+                    value={settings.whatsapp_number}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        whatsapp_number: e.target.value,
+                      })
+                    }
+                    className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="set-bank"
+                    className="block text-xs font-medium text-muted"
+                  >
+                    Banco / Billetera (ej. Lemon)
+                  </label>
+                  <input
+                    id="set-bank"
+                    type="text"
+                    value={settings.bank_name}
+                    onChange={(e) =>
+                      setSettings({ ...settings, bank_name: e.target.value })
+                    }
+                    className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="set-holder"
+                    className="block text-xs font-medium text-muted"
+                  >
+                    Titular de la cuenta
+                  </label>
+                  <input
+                    id="set-holder"
+                    type="text"
+                    value={settings.bank_account_holder}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        bank_account_holder: e.target.value,
+                      })
+                    }
+                    className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="set-alias"
+                    className="block text-xs font-medium text-muted"
+                  >
+                    Alias
+                  </label>
+                  <input
+                    id="set-alias"
+                    type="text"
+                    value={settings.bank_alias}
+                    onChange={(e) =>
+                      setSettings({ ...settings, bank_alias: e.target.value })
+                    }
+                    className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="set-cbu"
+                    className="block text-xs font-medium text-muted"
+                  >
+                    CBU / CVU
+                  </label>
+                  <input
+                    id="set-cbu"
+                    type="text"
+                    value={settings.bank_cbu_cvu}
+                    onChange={(e) =>
+                      setSettings({ ...settings, bank_cbu_cvu: e.target.value })
+                    }
+                    className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="set-instructions"
+                  className="block text-xs font-medium text-muted"
+                >
+                  Instrucciones adicionales
+                </label>
+                <textarea
+                  id="set-instructions"
+                  rows={3}
+                  value={settings.transfer_instructions}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      transfer_instructions: e.target.value,
+                    })
+                  }
+                  className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingSettings}
+                className="rounded-theme bg-primary px-6 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-60"
+              >
+                {savingSettings ? "Guardando..." : "Guardar configuración"}
+              </button>
+            </form>
+          </section>
+        )}
+      </main>
+    </div>
+  );
+}
+
