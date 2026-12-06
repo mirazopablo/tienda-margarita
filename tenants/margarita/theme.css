@@ -1,0 +1,25 @@
+/*
+ * White-label theme tokens for this store fork.
+ * Palette extracted from the client brand logo (warm linen, olive moss, sage, daisy gold).
+ */
+:root {
+  --brand-primary: #4a5536;
+  --brand-primary-hover: #3b442b;
+  --brand-primary-foreground: #fffdf9;
+
+  --brand-secondary: #8c946e;
+  --brand-secondary-foreground: #fffdf9;
+
+  --brand-accent: #c99e48;
+  --brand-accent-soft: #f3e8ce;
+
+  --surface-background: #f7f2ea;
+  --surface-card: #fffdf9;
+  --surface-subtle: #efe7da;
+  --surface-foreground: #2f3624;
+  --surface-muted: #6b6e5e;
+  --surface-border: #dfd6c7;
+
+  --radius-base: 0.75rem;
+}
+
