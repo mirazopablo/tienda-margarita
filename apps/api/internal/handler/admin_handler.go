@@ -15,12 +15,13 @@ import (
 
 // AdminHandler serves authenticated backoffice endpoints.
 type AdminHandler struct {
-	repo      *repository.OrderRepository
-	jwtSecret string
+	repo         *repository.OrderRepository
+	jwtSecret    string
+	cookieSecure bool
 }
 
-func NewAdminHandler(repo *repository.OrderRepository, jwtSecret string) *AdminHandler {
-	return &AdminHandler{repo: repo, jwtSecret: jwtSecret}
+func NewAdminHandler(repo *repository.OrderRepository, jwtSecret string, cookieSecure bool) *AdminHandler {
+	return &AdminHandler{repo: repo, jwtSecret: jwtSecret, cookieSecure: cookieSecure}
 }
 
 type loginRequest struct {
@@ -57,6 +58,7 @@ func (h *AdminHandler) Login(w http.ResponseWriter, r *http.Request) {
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   h.cookieSecure,
 		SameSite: http.SameSiteLaxMode,
 		Expires:  time.Now().Add(24 * time.Hour),
 	})
