@@ -137,8 +137,8 @@ export function StorefrontShell({
   return (
     <div className="min-h-screen flex flex-col">
       <header className="sticky top-0 z-20 border-b border-border bg-surface/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3.5">
-          <a href="#" className="flex items-center gap-3">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-3 py-2.5 sm:gap-4 sm:px-4 sm:py-3.5">
+          <a href="#" className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             {!logoError ? (
               <Image
                 src={storeConfig.logoPath}
@@ -146,18 +146,18 @@ export function StorefrontShell({
                 width={44}
                 height={44}
                 onError={() => setLogoError(true)}
-                className="h-11 w-11 rounded-full border border-border object-cover"
+                className="h-10 w-10 shrink-0 rounded-full border border-border object-cover sm:h-11 sm:w-11"
               />
             ) : (
-              <span className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-subtle font-serif text-lg font-bold text-primary">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-subtle font-serif text-lg font-bold text-primary sm:h-11 sm:w-11">
                 {storeConfig.storeName.charAt(0)}
               </span>
             )}
-            <div>
-              <span className="font-display block text-xl font-bold leading-none text-foreground">
+            <div className="min-w-0">
+              <span className="font-display block truncate text-lg font-bold leading-none text-foreground sm:text-xl">
                 {storeConfig.storeName}
               </span>
-              <span className="text-[11px] tracking-wider text-muted uppercase">
+              <span className="block truncate text-[10px] tracking-wider text-muted uppercase sm:text-[11px]">
                 {storeConfig.tagline}
               </span>
             </div>
@@ -175,7 +175,7 @@ export function StorefrontShell({
           <button
             type="button"
             onClick={() => setCartOpen(true)}
-            className="inline-flex items-center gap-2 rounded-theme border border-primary/20 bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover"
+            className="inline-flex shrink-0 items-center gap-2 rounded-theme border border-primary/20 bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover sm:px-4"
           >
             <span>Carrito</span>
             <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] font-bold text-foreground">
@@ -188,35 +188,35 @@ export function StorefrontShell({
       <main className="flex-1">
         {/* Hero */}
         <section className="border-b border-border bg-linear-to-b from-surface to-background">
-          <div className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-14 sm:py-20 lg:grid-cols-12">
-            <div className="lg:col-span-7">
+          <div className="mx-auto grid max-w-6xl items-center gap-6 px-4 py-8 sm:gap-10 sm:py-16 lg:grid-cols-12 lg:py-20">
+            <div className="text-center lg:col-span-7 lg:text-left">
               <span className="inline-block rounded-full border border-accent/40 bg-accent-soft/60 px-3.5 py-1 text-xs font-semibold uppercase tracking-widest text-primary">
                 {storeConfig.hero.eyebrow}
               </span>
-              <h1 className="mt-4 text-4xl font-bold tracking-tight text-foreground sm:text-5xl lg:text-6xl">
+              <h1 className="mt-3 text-3xl font-bold tracking-tight text-foreground sm:mt-4 sm:text-5xl lg:text-6xl">
                 {storeConfig.hero.title}
               </h1>
-              <p className="mt-4 max-w-xl text-base leading-relaxed text-muted">
+              <p className="mx-auto mt-3 max-w-xl text-sm leading-relaxed text-muted sm:mt-4 sm:text-base lg:mx-0">
                 {storeConfig.hero.subtitle}
               </p>
-              <div className="mt-8 flex flex-wrap gap-3">
+              <div className="mt-6 flex flex-col gap-3 sm:mt-8 sm:flex-row sm:justify-center lg:justify-start">
                 <a
                   href="#catalog"
-                  className="inline-flex items-center justify-center rounded-theme bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary-hover"
+                  className="inline-flex w-full items-center justify-center rounded-theme bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary-hover sm:w-auto"
                 >
                   {storeConfig.hero.ctaLabel}
                 </a>
                 <a
                   href="#how-it-works"
-                  className="inline-flex items-center justify-center rounded-theme border border-border bg-surface px-6 py-3 text-sm font-medium text-foreground transition-colors hover:bg-subtle"
+                  className="inline-flex w-full items-center justify-center rounded-theme border border-border bg-surface px-6 py-3 text-sm font-medium text-foreground transition-colors hover:bg-subtle sm:w-auto"
                 >
                   Pago por transferencia
                 </a>
               </div>
             </div>
 
-            <div className="flex justify-center lg:col-span-5">
-              <div className="relative flex aspect-square w-64 items-center justify-center rounded-full border-2 border-primary/25 bg-surface p-4 shadow-sm sm:w-80">
+            <div className="order-first flex justify-center lg:order-last lg:col-span-5">
+              <div className="relative flex aspect-square w-40 items-center justify-center rounded-full border-2 border-primary/25 bg-surface p-3 shadow-sm sm:w-64 sm:p-4 lg:w-80">
                 {!logoError ? (
                   <Image
                     src={storeConfig.logoPath}
@@ -243,10 +243,10 @@ export function StorefrontShell({
         </section>
 
         {/* Catalog */}
-        <section id="catalog" className="mx-auto max-w-6xl px-4 py-14">
+        <section id="catalog" className="mx-auto max-w-6xl px-4 py-10 sm:py-14">
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
             <div>
-              <h2 className="text-3xl font-bold text-foreground">
+              <h2 className="text-2xl font-bold text-foreground sm:text-3xl">
                 Colección destacada
               </h2>
               <p className="mt-1 text-sm text-muted">
@@ -264,13 +264,13 @@ export function StorefrontShell({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={storeConfig.searchPlaceholder}
-                className="w-full rounded-theme border border-border bg-surface px-3.5 py-2 text-sm placeholder:text-muted focus:border-primary focus:outline-none"
+                className="w-full rounded-theme border border-border bg-surface px-3.5 py-2.5 text-base placeholder:text-muted focus:border-primary focus:outline-none sm:py-2 sm:text-sm"
               />
             </div>
           </div>
 
           <div
-            className="mt-6 flex flex-wrap gap-2"
+            className="mt-5 flex flex-nowrap gap-2 overflow-x-auto pb-2 sm:mt-6 sm:flex-wrap sm:overflow-visible sm:pb-0"
             role="tablist"
             aria-label="Filtrar por categoría"
           >
@@ -279,7 +279,7 @@ export function StorefrontShell({
               role="tab"
               aria-selected={selectedCategory === "all"}
               onClick={() => setSelectedCategory("all")}
-              className={`rounded-full border px-4 py-1.5 text-xs font-semibold transition-colors ${
+              className={`shrink-0 rounded-full border px-4 py-2 text-xs font-semibold transition-colors sm:py-1.5 ${
                 selectedCategory === "all"
                   ? "border-primary bg-primary text-primary-foreground"
                   : "border-border bg-surface text-foreground hover:bg-subtle"
@@ -294,7 +294,7 @@ export function StorefrontShell({
                 role="tab"
                 aria-selected={selectedCategory === cat.id}
                 onClick={() => setSelectedCategory(cat.id)}
-                className={`rounded-full border px-4 py-1.5 text-xs font-semibold transition-colors ${
+                className={`shrink-0 rounded-full border px-4 py-2 text-xs font-semibold transition-colors sm:py-1.5 ${
                   selectedCategory === cat.id
                     ? "border-primary bg-primary text-primary-foreground"
                     : "border-border bg-surface text-foreground hover:bg-subtle"
@@ -310,14 +310,15 @@ export function StorefrontShell({
               No encontramos productos que coincidan con tu búsqueda.
             </div>
           ) : (
-            <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredProducts.map((product) => (
+            <div className="mt-6 grid gap-4 sm:mt-8 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">
+              {filteredProducts.map((product, index) => (
                 <ProductCard
                   key={product.id}
                   product={product}
                   categoryName={
                     categoryMap.get(product.category_id ?? "") ?? "Hogar"
                   }
+                  priority={index < 3}
                   onAddToCart={handleAddToCart}
                 />
               ))}
@@ -367,10 +368,27 @@ export function StorefrontShell({
         </section>
       </main>
 
-      <footer className="border-t border-border bg-surface py-8 text-center text-xs text-muted">
+      <footer className="border-t border-border bg-surface px-4 pt-8 pb-24 text-center text-xs text-muted sm:pb-8">
         <p className="font-semibold text-foreground">{storeConfig.storeName}</p>
         <p className="mt-1">{storeConfig.description}</p>
       </footer>
+
+      {totalUnits > 0 && !cartOpen && (
+        <div className="fixed inset-x-3 bottom-3 z-30 sm:hidden">
+          <button
+            type="button"
+            onClick={() => setCartOpen(true)}
+            className="flex w-full items-center justify-between rounded-theme bg-primary px-4 py-3 text-sm font-semibold text-primary-foreground shadow-lg"
+          >
+            <span>
+              Ver carrito ({totalUnits} {totalUnits === 1 ? "producto" : "productos"})
+            </span>
+            <span className="rounded-full bg-accent px-2.5 py-0.5 text-xs font-bold text-foreground">
+              Finalizar
+            </span>
+          </button>
+        </div>
+      )}
 
       <CartDialog
         open={cartOpen}

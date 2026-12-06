@@ -189,10 +189,10 @@ export function CartDialog({
         }
       }}
       aria-labelledby="cart-dialog-title"
-      className="m-auto w-full max-w-lg rounded-theme border border-border bg-surface p-0 text-foreground shadow-xl backdrop:bg-foreground/40 backdrop:backdrop-blur-xs"
+      className="m-0 mt-auto w-full max-w-none rounded-t-2xl rounded-b-none border border-border bg-surface p-0 text-foreground shadow-xl backdrop:bg-foreground/40 backdrop:backdrop-blur-xs sm:m-auto sm:max-w-lg sm:rounded-theme"
     >
-      <div className="flex items-center justify-between border-b border-border px-6 py-4">
-        <h2 id="cart-dialog-title" className="text-2xl font-semibold">
+      <div className="flex items-center justify-between border-b border-border px-4 py-3.5 sm:px-6 sm:py-4">
+        <h2 id="cart-dialog-title" className="text-xl font-semibold sm:text-2xl">
           {step === "cart" && "Tu carrito"}
           {step === "checkout" && "Datos para el pedido"}
           {step === "confirmed" && "¡Pedido registrado!"}
@@ -201,13 +201,13 @@ export function CartDialog({
           type="button"
           onClick={handleClose}
           aria-label="Cerrar carrito"
-          className="rounded-md px-2.5 py-1 text-sm text-muted hover:bg-subtle hover:text-foreground"
+          className="min-h-9 rounded-md px-3 py-1.5 text-sm text-muted hover:bg-subtle hover:text-foreground"
         >
           Cerrar
         </button>
       </div>
 
-      <div className="max-h-[78vh] overflow-y-auto p-6">
+      <div className="max-h-[82dvh] overflow-y-auto p-4 sm:p-6">
         {step === "cart" && (
           <>
             {items.length === 0 ? (
@@ -219,7 +219,7 @@ export function CartDialog({
                 {items.map((item) => (
                   <li
                     key={item.variantId}
-                    className="flex items-center justify-between gap-4 py-4 first:pt-0"
+                    className="flex flex-col gap-3 py-4 first:pt-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
                   >
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-semibold">
@@ -237,31 +237,33 @@ export function CartDialog({
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onUpdateQty(item.variantId, -1)}
-                        aria-label={`Quitar una unidad de ${item.productName}`}
-                        className="h-7 w-7 rounded-md border border-border text-sm hover:bg-subtle"
-                      >
-                        -
-                      </button>
-                      <span className="w-6 text-center text-sm font-medium">
-                        {item.quantity}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={item.quantity >= item.maxStock}
-                        onClick={() => onUpdateQty(item.variantId, 1)}
-                        aria-label={`Agregar una unidad de ${item.productName}`}
-                        className="h-7 w-7 rounded-md border border-border text-sm hover:bg-subtle disabled:opacity-40"
-                      >
-                        +
-                      </button>
+                    <div className="flex items-center justify-between gap-2 sm:justify-end">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onUpdateQty(item.variantId, -1)}
+                          aria-label={`Quitar una unidad de ${item.productName}`}
+                          className="h-9 w-9 rounded-md border border-border text-sm hover:bg-subtle sm:h-8 sm:w-8"
+                        >
+                          -
+                        </button>
+                        <span className="w-6 text-center text-sm font-medium">
+                          {item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={item.quantity >= item.maxStock}
+                          onClick={() => onUpdateQty(item.variantId, 1)}
+                          aria-label={`Agregar una unidad de ${item.productName}`}
+                          className="h-9 w-9 rounded-md border border-border text-sm hover:bg-subtle disabled:opacity-40 sm:h-8 sm:w-8"
+                        >
+                          +
+                        </button>
+                      </div>
                       <button
                         type="button"
                         onClick={() => onRemoveItem(item.variantId)}
-                        className="ml-2 text-xs text-muted underline hover:text-foreground"
+                        className="ml-2 py-1 text-xs text-muted underline hover:text-foreground"
                       >
                         Quitar
                       </button>
