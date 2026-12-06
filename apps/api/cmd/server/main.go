@@ -21,6 +21,12 @@ import (
 	"tiendas-multiples/api/internal/storage"
 )
 
+var (
+	AppVersion = "dev"
+	GitCommit  = "local"
+	BuildTime  = "unknown"
+)
+
 func main() {
 	cfg, err := config.Load()
 	if err != nil {
@@ -57,15 +63,24 @@ func main() {
 	catalogHandler := handler.NewCatalogHandler(catalogRepo)
 	catalogAdminHandler := handler.NewCatalogAdminHandler(catalogAdminRepo, store)
 	orderHandler := handler.NewOrderHandler(orderRepo, store, notifier)
-	adminHandler := handler.NewAdminHandler(orderRepo, cfg.JWTSecret)
+	adminHandler := handler.NewAdminHandler(orderRepo, cfg.JWTSecret, cfg.CookieSecure)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		if err := pool.Ping(r.Context()); err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unhealthy"})
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"status":  "unhealthy",
+				"version": AppVersion,
+				"commit":  GitCommit,
+			})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status":   "ok",
+			"version":  AppVersion,
+			"commit":   GitCommit,
+			"built_at": BuildTime,
+		})
 	})
 
 	// Public catalog & store endpoints
@@ -112,7 +127,7 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("API listening on :%s", cfg.Port)
+		log.Printf("API listening on :%s (version=%s commit=%s built_at=%s)", cfg.Port, AppVersion, GitCommit, BuildTime)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("server error: %v", err)
 		}

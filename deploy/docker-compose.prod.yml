@@ -1,0 +1,51 @@
+# Plantilla de despliegue en VPS (Traefik + mired2 + Watchtower + postgres_db compartido)
+# Copiar en cada tienda del servidor junto a su .env de producción.
+
+services:
+  store-api:
+    image: ghcr.io/${GHCR_REPO}-api:latest
+    container_name: ${STORE_SLUG}_api_prod
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    env_file:
+      - .env
+    environment:
+      - PORT=8080
+      - UPLOAD_DIR=/app/uploads
+      - COOKIE_SECURE=true
+    volumes:
+      - store_uploads:/app/uploads
+    networks:
+      - mired2
+    deploy:
+      resources:
+        limits:
+          memory: 250M
+        reservations:
+          memory: 32M
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=mired2"
+
+      # Ej: Host(`api.midominio.com.ar`) && PathPrefix(`/tienda-margarita`)
+      - "traefik.http.routers.${STORE_SLUG}-api.rule=Host(`${API_HOST}`) && PathPrefix(`${API_PREFIX}`)"
+      - "traefik.http.routers.${STORE_SLUG}-api.entrypoints=web"
+      - "traefik.http.routers.${STORE_SLUG}-api.priority=100"
+
+      # StripPrefix por tienda + buffer para uploads de comprobantes/productos
+      - "traefik.http.middlewares.${STORE_SLUG}-strip.stripprefix.prefixes=${API_PREFIX}"
+      - "traefik.http.middlewares.${STORE_SLUG}-upload.buffering.maxrequestbodybytes=20971520"
+      - "traefik.http.routers.${STORE_SLUG}-api.middlewares=${STORE_SLUG}-strip,${STORE_SLUG}-upload"
+
+      - "traefik.http.services.${STORE_SLUG}-api.loadbalancer.server.port=8080"
+      - "com.centurylinklabs.watchtower.enable=true"
+
+networks:
+  mired2:
+    external: true
+
+volumes:
+  store_uploads:
+    name: ${STORE_SLUG}_uploads_prod
+

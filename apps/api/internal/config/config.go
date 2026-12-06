@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 )
 
 // Config holds runtime configuration loaded from environment variables.
@@ -12,6 +13,7 @@ type Config struct {
 	JWTSecret        string
 	UploadDir        string
 	CORSOrigin       string
+	CookieSecure     bool
 	TelegramBotToken string
 	TelegramChatID   string
 }
@@ -24,6 +26,7 @@ func Load() (Config, error) {
 		JWTSecret:        os.Getenv("JWT_SECRET"),
 		UploadDir:        getEnvOrDefault("UPLOAD_DIR", "./uploads"),
 		CORSOrigin:       getEnvOrDefault("CORS_ORIGIN", "http://localhost:3000"),
+		CookieSecure:     strings.EqualFold(os.Getenv("COOKIE_SECURE"), "true"),
 		TelegramBotToken: os.Getenv("TELEGRAM_BOT_TOKEN"),
 		TelegramChatID:   os.Getenv("TELEGRAM_CHAT_ID"),
 	}
