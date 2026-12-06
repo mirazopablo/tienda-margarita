@@ -46,7 +46,7 @@ function VariantRow({
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs">
+    <div className="flex flex-col gap-2 rounded-md border border-border bg-background px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 flex-1">
         <span className="font-semibold text-foreground">
           {Object.values(variant.attributes).join(" · ") || variant.sku}
@@ -54,7 +54,7 @@ function VariantRow({
         <span className="ml-2 text-muted">({variant.sku})</span>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1 text-muted">
           $
           <input
@@ -62,7 +62,7 @@ function VariantRow({
             min="0"
             value={pricePesos}
             onChange={(e) => setPricePesos(e.target.value)}
-            className="w-24 rounded border border-border bg-surface px-2 py-1 text-foreground"
+            className="w-24 rounded border border-border bg-surface px-2 py-1.5 text-base text-foreground sm:py-1 sm:text-xs"
           />
         </label>
         <label className="flex items-center gap-1 text-muted">
@@ -72,14 +72,14 @@ function VariantRow({
             min="0"
             value={stock}
             onChange={(e) => setStock(e.target.value)}
-            className="w-16 rounded border border-border bg-surface px-2 py-1 text-foreground"
+            className="w-16 rounded border border-border bg-surface px-2 py-1.5 text-base text-foreground sm:py-1 sm:text-xs"
           />
         </label>
         <button
           type="button"
           disabled={saving}
           onClick={handleSave}
-          className="rounded bg-primary px-2.5 py-1 font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
+          className="min-h-8 rounded bg-primary px-3 py-1.5 font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
         >
           {saving ? "..." : "Guardar"}
         </button>
