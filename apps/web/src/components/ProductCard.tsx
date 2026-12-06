@@ -9,6 +9,7 @@ import { formatPriceCents, type Product, type ProductVariant } from "@/types/sto
 interface ProductCardProps {
   product: Product;
   categoryName: string;
+  priority?: boolean;
   onAddToCart: (product: Product, variant: ProductVariant) => void;
 }
 
@@ -19,6 +20,7 @@ function formatVariantLabel(attributes: Record<string, string>): string {
 export function ProductCard({
   product,
   categoryName,
+  priority = false,
   onAddToCart,
 }: ProductCardProps) {
   const variants = product.variants ?? [];
@@ -58,6 +60,7 @@ export function ProductCard({
             alt={primaryImage.alt_text || product.name}
             fill
             unoptimized
+            loading={priority ? "eager" : "lazy"}
             onError={() => setImageFailed(true)}
             className="object-cover"
           />
@@ -81,7 +84,7 @@ export function ProductCard({
         )}
       </div>
 
-      <div className="flex flex-1 flex-col p-5">
+      <div className="flex flex-1 flex-col p-4 sm:p-5">
         <h3 className="text-xl font-semibold leading-snug text-foreground">
           {product.name}
         </h3>
@@ -136,7 +139,7 @@ export function ProductCard({
             type="button"
             disabled={outOfStock}
             onClick={handleAdd}
-            className="rounded-theme bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            className="min-h-10 rounded-theme bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             {outOfStock
               ? "Agotado"
