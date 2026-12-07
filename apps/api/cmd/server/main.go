@@ -51,22 +51,29 @@ func main() {
 		log.Fatalf("storage init error: %v", err)
 	}
 
-	notifier := notify.NewTelegramNotifier(cfg.TelegramBotToken, cfg.TelegramChatID)
-	if notifier.Enabled() {
-		log.Println("Telegram bot notifications enabled")
-	}
-
 	catalogRepo := repository.NewCatalogRepository(pool)
 	catalogAdminRepo := repository.NewCatalogAdminRepository(pool)
 	orderRepo := repository.NewOrderRepository(pool)
 	authRepo := repository.NewAuthRepository(pool)
+	pushRepo := repository.NewPushTokenRepository(pool)
+
+	tgNotifier := notify.NewTelegramNotifier(cfg.TelegramBotToken, cfg.TelegramChatID)
+	if tgNotifier.Enabled() {
+		log.Println("Telegram bot notifications enabled")
+	}
+	fcmNotifier := notify.NewFCMNotifier(cfg.FCMProjectID, cfg.FCMClientEmail, cfg.FCMPrivateKey, pushRepo)
+	if fcmNotifier.Enabled() {
+		log.Println("FCM push notifications enabled")
+	}
+	dispatcher := notify.NewChannelDispatcher(tgNotifier, fcmNotifier, catalogRepo.GetNotificationChannel)
 
 	catalogHandler := handler.NewCatalogHandler(catalogRepo)
 	catalogAdminHandler := handler.NewCatalogAdminHandler(catalogAdminRepo, store)
-	orderHandler := handler.NewOrderHandler(orderRepo, store, notifier)
+	orderHandler := handler.NewOrderHandler(orderRepo, store, dispatcher)
 	adminHandler := handler.NewAdminHandler(
 		orderRepo,
 		authRepo,
+		pushRepo,
 		cfg.JWTSecret,
 		cfg.CookieSecure,
 		cfg.AccessTokenTTL,
@@ -112,8 +119,14 @@ func main() {
 	adminMux := http.NewServeMux()
 	adminMux.HandleFunc("GET /api/v1/admin/auth/me", adminHandler.Me)
 	adminMux.HandleFunc("GET /api/v1/admin/orders", adminHandler.ListOrders)
+	adminMux.HandleFunc("POST /api/v1/admin/orders/express", adminHandler.CreateExpressOrder)
 	adminMux.HandleFunc("PATCH /api/v1/admin/orders/{id}/status", adminHandler.UpdateOrderStatus)
+	adminMux.HandleFunc("GET /api/v1/admin/dashboard/today", adminHandler.GetTodayDashboard)
 	adminMux.HandleFunc("PUT /api/v1/admin/store/settings", auth.RequireAdminOnly(adminHandler.UpdateStoreSettings))
+	adminMux.HandleFunc("PATCH /api/v1/admin/store/fair-mode", adminHandler.UpdateFairMode)
+	adminMux.HandleFunc("POST /api/v1/admin/devices/push-token", adminHandler.RegisterPushToken)
+	adminMux.HandleFunc("DELETE /api/v1/admin/devices/push-token", adminHandler.DeletePushToken)
+	adminMux.HandleFunc("POST /api/v1/admin/pricing/bulk", auth.RequireAdminOnly(catalogAdminHandler.BulkUpdatePrices))
 	adminMux.HandleFunc("GET /api/v1/admin/users", auth.RequireAdminOnly(adminHandler.ListUsers))
 	adminMux.HandleFunc("POST /api/v1/admin/users", auth.RequireAdminOnly(adminHandler.CreateUser))
 	adminMux.HandleFunc("PATCH /api/v1/admin/users/{id}/status", auth.RequireAdminOnly(adminHandler.UpdateUserStatus))

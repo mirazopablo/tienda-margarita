@@ -9,13 +9,31 @@ import (
 type OrderStatus string
 
 const (
-	OrderStatusPendingTransfer OrderStatus = "pending_transfer"
-	OrderStatusReceiptUploaded OrderStatus = "receipt_uploaded"
-	OrderStatusPaid            OrderStatus = "paid"
-	OrderStatusPreparing       OrderStatus = "preparing"
-	OrderStatusShipped         OrderStatus = "shipped"
-	OrderStatusReadyForPickup  OrderStatus = "ready_for_pickup"
-	OrderStatusCancelled       OrderStatus = "cancelled"
+	OrderStatusPendingTransfer   OrderStatus = "pending_transfer"
+	OrderStatusReceiptUploaded   OrderStatus = "receipt_uploaded"
+	OrderStatusFairPendingReview OrderStatus = "fair_pending_review"
+	OrderStatusPaid              OrderStatus = "paid"
+	OrderStatusPreparing         OrderStatus = "preparing"
+	OrderStatusShipped           OrderStatus = "shipped"
+	OrderStatusReadyForPickup    OrderStatus = "ready_for_pickup"
+	OrderStatusCancelled         OrderStatus = "cancelled"
+)
+
+// OrderChannel identifies where an order originated.
+const (
+	OrderChannelWeb         = "web"
+	OrderChannelPOS         = "pos"
+	OrderChannelFairOffline = "fair_offline"
+	OrderChannelDM          = "dm"
+)
+
+// PaymentMethod constants.
+const (
+	PaymentBankTransfer = "bank_transfer"
+	PaymentCash         = "cash"
+	PaymentTransfer     = "transfer"
+	PaymentMP           = "mp"
+	PaymentCard         = "card"
 )
 
 // DeliveryType defines how the customer receives the order.
@@ -62,14 +80,17 @@ type RefreshToken struct {
 
 // StoreSettings holds operational details editable from the admin panel.
 type StoreSettings struct {
-	StoreName            string    `json:"store_name"`
-	WhatsAppNumber       string    `json:"whatsapp_number"`
-	BankName             string    `json:"bank_name"`
-	BankAccountHolder    string    `json:"bank_account_holder"`
-	BankCBUCVU           string    `json:"bank_cbu_cvu"`
-	BankAlias            string    `json:"bank_alias"`
-	TransferInstructions string    `json:"transfer_instructions"`
-	UpdatedAt            time.Time `json:"updated_at"`
+	StoreName            string     `json:"store_name"`
+	WhatsAppNumber       string     `json:"whatsapp_number"`
+	BankName             string     `json:"bank_name"`
+	BankAccountHolder    string     `json:"bank_account_holder"`
+	BankCBUCVU           string     `json:"bank_cbu_cvu"`
+	BankAlias            string     `json:"bank_alias"`
+	TransferInstructions string     `json:"transfer_instructions"`
+	FairModeActive       bool       `json:"fair_mode_active"`
+	FairModeMessage      string     `json:"fair_mode_message"`
+	FairModeUpdatedAt    *time.Time `json:"fair_mode_updated_at,omitempty"`
+	UpdatedAt            time.Time  `json:"updated_at"`
 }
 
 // StoreBranding holds visual theming and public identity for client apps.
@@ -118,6 +139,8 @@ type StoreBootstrap struct {
 	CatalogSchema       CatalogSchema `json:"catalog_schema"`
 	NotificationChannel string        `json:"notification_channel"`
 	Timezone            string        `json:"timezone"`
+	FairModeActive      bool          `json:"fair_mode_active"`
+	FairModeMessage     string        `json:"fair_mode_message"`
 }
 
 // Category represents a product category (optionally nested).
@@ -175,6 +198,8 @@ type ProductImage struct {
 type Order struct {
 	ID                 string       `json:"id"`
 	OrderNumber        string       `json:"order_number"`
+	IdempotencyKey     *string      `json:"idempotency_key,omitempty"`
+	Channel            string       `json:"channel"`
 	CustomerID         *string      `json:"customer_id,omitempty"`
 	CustomerName       string       `json:"customer_name"`
 	CustomerDNI        string       `json:"customer_dni,omitempty"`
@@ -186,6 +211,9 @@ type Order struct {
 	PaymentMethod      string       `json:"payment_method"`
 	Status             OrderStatus  `json:"status"`
 	TotalCents         int64        `json:"total_cents"`
+	StockConflict      bool         `json:"stock_conflict"`
+	StockDeducted      bool         `json:"stock_deducted"`
+	OccurredAt         time.Time    `json:"occurred_at"`
 	TransferSenderName string       `json:"transfer_sender_name,omitempty"`
 	ReceiptURL         string       `json:"receipt_url,omitempty"`
 	ReceiptUploadedAt  *time.Time   `json:"receipt_uploaded_at,omitempty"`
@@ -194,6 +222,16 @@ type Order struct {
 	Items              []OrderItem  `json:"items,omitempty"`
 	CreatedAt          time.Time    `json:"created_at"`
 	UpdatedAt          time.Time    `json:"updated_at"`
+}
+
+// DevicePushToken represents a registered mobile FCM token for a backoffice user.
+type DevicePushToken struct {
+	ID        string    `json:"id"`
+	UserID    string    `json:"user_id"`
+	Token     string    `json:"token"`
+	Platform  string    `json:"platform"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // OrderItem stores an immutable snapshot of a purchased variant.

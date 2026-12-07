@@ -18,6 +18,7 @@ import (
 type AdminHandler struct {
 	repo         *repository.OrderRepository
 	authRepo     *repository.AuthRepository
+	pushRepo     *repository.PushTokenRepository
 	jwtSecret    string
 	cookieSecure bool
 	accessTTL    time.Duration
@@ -27,6 +28,7 @@ type AdminHandler struct {
 func NewAdminHandler(
 	repo *repository.OrderRepository,
 	authRepo *repository.AuthRepository,
+	pushRepo *repository.PushTokenRepository,
 	jwtSecret string,
 	cookieSecure bool,
 	accessTTL time.Duration,
@@ -35,6 +37,7 @@ func NewAdminHandler(
 	return &AdminHandler{
 		repo:         repo,
 		authRepo:     authRepo,
+		pushRepo:     pushRepo,
 		jwtSecret:    jwtSecret,
 		cookieSecure: cookieSecure,
 		accessTTL:    accessTTL,
@@ -302,13 +305,14 @@ type updateOrderStatusRequest struct {
 }
 
 var validAdminStatuses = map[domain.OrderStatus]bool{
-	domain.OrderStatusPendingTransfer: true,
-	domain.OrderStatusReceiptUploaded: true,
-	domain.OrderStatusPaid:            true,
-	domain.OrderStatusPreparing:       true,
-	domain.OrderStatusShipped:         true,
-	domain.OrderStatusReadyForPickup:  true,
-	domain.OrderStatusCancelled:       true,
+	domain.OrderStatusPendingTransfer:   true,
+	domain.OrderStatusReceiptUploaded:   true,
+	domain.OrderStatusFairPendingReview: true,
+	domain.OrderStatusPaid:              true,
+	domain.OrderStatusPreparing:         true,
+	domain.OrderStatusShipped:           true,
+	domain.OrderStatusReadyForPickup:    true,
+	domain.OrderStatusCancelled:         true,
 }
 
 func (h *AdminHandler) UpdateOrderStatus(w http.ResponseWriter, r *http.Request) {
@@ -333,7 +337,7 @@ func (h *AdminHandler) UpdateOrderStatus(w http.ResponseWriter, r *http.Request)
 		switch {
 		case errors.Is(err, repository.ErrNotFound):
 			writeError(w, http.StatusNotFound, "order not found")
-		case errors.Is(err, repository.ErrInvalidTransition):
+		case errors.Is(err, repository.ErrInvalidTransition), errors.Is(err, repository.ErrInsufficientStock):
 			writeError(w, http.StatusConflict, err.Error())
 		default:
 			writeError(w, http.StatusInternalServerError, "failed to update order status")
@@ -356,5 +360,143 @@ func (h *AdminHandler) UpdateStoreSettings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)
+}
+
+func (h *AdminHandler) UpdateFairMode(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		FairModeActive  bool   `json:"fair_mode_active"`
+		FairModeMessage string `json:"fair_mode_message"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+
+	updated, err := h.repo.UpdateFairMode(r.Context(), req.FairModeActive, req.FairModeMessage)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update fair mode")
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+var validExpressChannels = map[string]bool{
+	domain.OrderChannelPOS:         true,
+	domain.OrderChannelFairOffline: true,
+	domain.OrderChannelDM:          true,
+}
+
+var validExpressPayments = map[string]bool{
+	domain.PaymentCash:     true,
+	domain.PaymentTransfer: true,
+	domain.PaymentMP:       true,
+	domain.PaymentCard:     true,
+}
+
+func (h *AdminHandler) CreateExpressOrder(w http.ResponseWriter, r *http.Request) {
+	var input repository.CreateExpressOrderInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+	if strings.TrimSpace(input.IdempotencyKey) == "" {
+		writeError(w, http.StatusBadRequest, "idempotency_key is required")
+		return
+	}
+	if input.Channel == "" {
+		input.Channel = domain.OrderChannelPOS
+	}
+	if !validExpressChannels[input.Channel] {
+		writeError(w, http.StatusBadRequest, "channel must be pos, fair_offline, or dm")
+		return
+	}
+	if !validExpressPayments[input.PaymentMethod] {
+		writeError(w, http.StatusBadRequest, "payment_method must be cash, transfer, mp, or card")
+		return
+	}
+	if len(input.Items) == 0 {
+		writeError(w, http.StatusBadRequest, "items must not be empty")
+		return
+	}
+
+	order, created, err := h.repo.CreateExpressOrder(r.Context(), input)
+	if err != nil {
+		if errors.Is(err, repository.ErrInvalidVariant) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to create express order")
+		return
+	}
+
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, order)
+}
+
+func (h *AdminHandler) GetTodayDashboard(w http.ResponseWriter, r *http.Request) {
+	dash, err := h.repo.GetTodayDashboard(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load today dashboard")
+		return
+	}
+	writeJSON(w, http.StatusOK, dash)
+}
+
+func (h *AdminHandler) RegisterPushToken(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	var req struct {
+		Token    string `json:"token"`
+		Platform string `json:"platform"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+	if strings.TrimSpace(req.Token) == "" {
+		writeError(w, http.StatusBadRequest, "token is required")
+		return
+	}
+	platform := strings.ToLower(strings.TrimSpace(req.Platform))
+	if platform != "android" && platform != "ios" {
+		writeError(w, http.StatusBadRequest, "platform must be android or ios")
+		return
+	}
+
+	saved, err := h.pushRepo.UpsertToken(r.Context(), claims.UserID, req.Token, platform)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to register push token")
+		return
+	}
+	writeJSON(w, http.StatusCreated, saved)
+}
+
+func (h *AdminHandler) DeletePushToken(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	var req struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Token) == "" {
+		writeError(w, http.StatusBadRequest, "token is required")
+		return
+	}
+
+	if err := h.pushRepo.DeleteToken(r.Context(), claims.UserID, req.Token); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete push token")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 

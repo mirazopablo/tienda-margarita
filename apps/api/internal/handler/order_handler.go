@@ -18,13 +18,13 @@ const maxReceiptBytes = 10 << 20 // 10 MB
 type OrderHandler struct {
 	repo     *repository.OrderRepository
 	storage  storage.StorageProvider
-	notifier *notify.TelegramNotifier
+	notifier notify.OrderNotifier
 }
 
 func NewOrderHandler(
 	repo *repository.OrderRepository,
 	storage storage.StorageProvider,
-	notifier *notify.TelegramNotifier,
+	notifier notify.OrderNotifier,
 ) *OrderHandler {
 	return &OrderHandler{
 		repo:     repo,

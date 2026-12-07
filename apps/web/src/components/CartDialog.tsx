@@ -487,11 +487,15 @@ export function CartDialog({
           <div className="space-y-4">
             <div className="rounded-theme border border-accent/40 bg-accent-soft/40 p-4">
               <p className="text-xs font-semibold uppercase tracking-wider text-primary">
-                Orden confirmada
+                {createdOrder.status === "fair_pending_review"
+                  ? "Pedido recibido (Modo Feria)"
+                  : "Orden confirmada"}
               </p>
               <p className="mt-1 text-2xl font-bold">{orderNumber}</p>
               <p className="mt-1 text-sm text-muted">
-                Total a transferir:{" "}
+                {createdOrder.status === "fair_pending_review"
+                  ? "Total estimado:"
+                  : "Total a transferir:"}{" "}
                 <strong className="text-foreground">
                   {formatPriceCents(
                     confirmedTotal,
@@ -502,111 +506,132 @@ export function CartDialog({
               </p>
             </div>
 
-            <div className="space-y-2 rounded-theme border border-border bg-background p-4 text-sm">
-              <p className="font-semibold">Datos para transferir:</p>
-              <p className="text-xs text-muted">
-                Banco / Billetera:{" "}
-                <span className="text-foreground">{bankName}</span>
-              </p>
-              <p className="text-xs text-muted">
-                Titular:{" "}
-                <span className="text-foreground">{accountHolder}</span>
-              </p>
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <p className="text-xs text-muted">
-                  Alias:{" "}
-                  <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-foreground">
-                    {bankAlias}
-                  </code>
+            {createdOrder.status === "fair_pending_review" ? (
+              <div className="space-y-2 rounded-theme border border-border bg-background p-4 text-sm">
+                <p className="font-semibold">
+                  ¡Recibimos tu pedido mientras estamos en feria!
                 </p>
-                <button
-                  type="button"
-                  onClick={handleCopyAlias}
-                  className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-subtle"
-                >
-                  {copiedAlias ? "¡Copiado!" : "Copiar alias"}
-                </button>
+                <p className="text-xs leading-relaxed text-muted">
+                  No realices la transferencia todavía. Escribinos por WhatsApp
+                  para confirmar el stock al cierre de la feria o coordinar si
+                  podés retirarlo directamente por nuestro stand.
+                </p>
               </div>
-              {bankCBU && (
-                <p className="text-xs text-muted">
-                  CBU/CVU:{" "}
-                  <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-foreground">
-                    {bankCBU}
-                  </code>
-                </p>
-              )}
-            </div>
-
-            {!receiptUploaded ? (
-              <form
-                onSubmit={handleUploadReceipt}
-                className="space-y-3 rounded-theme border border-border bg-surface p-4"
-              >
-                <p className="text-sm font-semibold">
-                  ¿Ya transferiste? Subí tu comprobante
-                </p>
-                {receiptError && (
-                  <p className="text-xs text-red-700">{receiptError}</p>
-                )}
-                <div>
-                  <label
-                    htmlFor="sender-name"
-                    className="block text-xs font-medium text-muted"
-                  >
-                    Titular desde el que transferiste
-                  </label>
-                  <input
-                    id="sender-name"
-                    type="text"
-                    required
-                    value={senderName}
-                    onChange={(e) => setSenderName(e.target.value)}
-                    placeholder="Nombre del titular de la cuenta"
-                    className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-base focus:border-primary focus:outline-none sm:text-xs"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="receipt-file"
-                    className="block text-xs font-medium text-muted"
-                  >
-                    Imagen del comprobante (JPG, PNG o WEBP)
-                  </label>
-                  <input
-                    id="receipt-file"
-                    type="file"
-                    required
-                    accept="image/jpeg,image/png,image/webp"
-                    onChange={(e) =>
-                      setReceiptFile(e.target.files?.[0] ?? null)
-                    }
-                    className="mt-1 block w-full text-xs text-muted file:mr-3 file:rounded-md file:border file:border-border file:bg-subtle file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-foreground"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={uploadingReceipt || !receiptFile}
-                  className="w-full rounded-theme bg-primary py-3 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-subtle disabled:text-foreground/60 disabled:shadow-none"
-                >
-                  {uploadingReceipt
-                    ? "Subiendo comprobante..."
-                    : "Enviar comprobante para revisión"}
-                </button>
-              </form>
             ) : (
-              <div className="rounded-theme border border-primary/30 bg-subtle p-4 text-xs text-foreground">
-                <strong>¡Comprobante recibido!</strong> Lo estamos revisando y te
-                confirmamos a la brevedad.
-              </div>
+              <>
+                <div className="space-y-2 rounded-theme border border-border bg-background p-4 text-sm">
+                  <p className="font-semibold">Datos para transferir:</p>
+                  <p className="text-xs text-muted">
+                    Banco / Billetera:{" "}
+                    <span className="text-foreground">{bankName}</span>
+                  </p>
+                  <p className="text-xs text-muted">
+                    Titular:{" "}
+                    <span className="text-foreground">{accountHolder}</span>
+                  </p>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <p className="text-xs text-muted">
+                      Alias:{" "}
+                      <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-foreground">
+                        {bankAlias}
+                      </code>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleCopyAlias}
+                      className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-subtle"
+                    >
+                      {copiedAlias ? "¡Copiado!" : "Copiar alias"}
+                    </button>
+                  </div>
+                  {bankCBU && (
+                    <p className="text-xs text-muted">
+                      CBU/CVU:{" "}
+                      <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-foreground">
+                        {bankCBU}
+                      </code>
+                    </p>
+                  )}
+                </div>
+
+                {!receiptUploaded ? (
+                  <form
+                    onSubmit={handleUploadReceipt}
+                    className="space-y-3 rounded-theme border border-border bg-surface p-4"
+                  >
+                    <p className="text-sm font-semibold">
+                      ¿Ya transferiste? Subí tu comprobante
+                    </p>
+                    {receiptError && (
+                      <p className="text-xs text-red-700">{receiptError}</p>
+                    )}
+                    <div>
+                      <label
+                        htmlFor="sender-name"
+                        className="block text-xs font-medium text-muted"
+                      >
+                        Titular desde el que transferiste
+                      </label>
+                      <input
+                        id="sender-name"
+                        type="text"
+                        required
+                        value={senderName}
+                        onChange={(e) => setSenderName(e.target.value)}
+                        placeholder="Nombre del titular de la cuenta"
+                        className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-base focus:border-primary focus:outline-none sm:text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="receipt-file"
+                        className="block text-xs font-medium text-muted"
+                      >
+                        Imagen del comprobante (JPG, PNG o WEBP)
+                      </label>
+                      <input
+                        id="receipt-file"
+                        type="file"
+                        required
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={(e) =>
+                          setReceiptFile(e.target.files?.[0] ?? null)
+                        }
+                        className="mt-1 block w-full text-xs text-muted file:mr-3 file:rounded-md file:border file:border-border file:bg-subtle file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-foreground"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={uploadingReceipt || !receiptFile}
+                      className="w-full rounded-theme bg-primary py-3 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-subtle disabled:text-foreground/60 disabled:shadow-none"
+                    >
+                      {uploadingReceipt
+                        ? "Subiendo comprobante..."
+                        : "Enviar comprobante para revisión"}
+                    </button>
+                  </form>
+                ) : (
+                  <div className="rounded-theme border border-primary/30 bg-subtle p-4 text-xs text-foreground">
+                    <strong>¡Comprobante recibido!</strong> Lo estamos revisando y te
+                    confirmamos a la brevedad.
+                  </div>
+                )}
+              </>
             )}
 
             <a
               href={`https://wa.me/${whatsappNumber}?text=${whatsappMessage}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="block w-full rounded-theme border-2 border-primary/30 bg-surface py-3 text-center text-sm font-semibold text-foreground transition-colors hover:bg-subtle"
+              className={
+                createdOrder.status === "fair_pending_review"
+                  ? "block w-full rounded-theme bg-primary py-3 text-center text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary-hover"
+                  : "block w-full rounded-theme border-2 border-primary/30 bg-surface py-3 text-center text-sm font-semibold text-foreground transition-colors hover:bg-subtle"
+              }
             >
-              Avisar por WhatsApp
+              {createdOrder.status === "fair_pending_review"
+                ? "Coordinar por WhatsApp"
+                : "Avisar por WhatsApp"}
             </a>
           </div>
         )}

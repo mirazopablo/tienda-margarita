@@ -18,6 +18,9 @@ type Config struct {
 	CookieSecure     bool
 	TelegramBotToken string
 	TelegramChatID   string
+	FCMProjectID     string
+	FCMClientEmail   string
+	FCMPrivateKey    string
 	AccessTokenTTL   time.Duration
 	RefreshTokenTTL  time.Duration
 }
@@ -36,6 +39,9 @@ func Load() (Config, error) {
 		CookieSecure:     strings.EqualFold(os.Getenv("COOKIE_SECURE"), "true"),
 		TelegramBotToken: os.Getenv("TELEGRAM_BOT_TOKEN"),
 		TelegramChatID:   os.Getenv("TELEGRAM_CHAT_ID"),
+		FCMProjectID:     strings.TrimSpace(os.Getenv("FCM_PROJECT_ID")),
+		FCMClientEmail:   strings.TrimSpace(os.Getenv("FCM_CLIENT_EMAIL")),
+		FCMPrivateKey:    strings.ReplaceAll(strings.TrimSpace(os.Getenv("FCM_PRIVATE_KEY")), `\n`, "\n"),
 		AccessTokenTTL:   time.Duration(accessMinutes) * time.Minute,
 		RefreshTokenTTL:  time.Duration(refreshDays) * 24 * time.Hour,
 	}

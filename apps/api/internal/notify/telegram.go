@@ -46,7 +46,11 @@ func (n *TelegramNotifier) NotifyNewOrder(order domain.Order) {
 	for _, item := range order.Items {
 		lines = append(lines, fmt.Sprintf("  - %dx %s", item.Quantity, item.ProductNameSnapshot))
 	}
-	lines = append(lines, "Estado: pendiente de transferencia.")
+	if order.Status == domain.OrderStatusFairPendingReview {
+		lines = append(lines, "Estado: pendiente de revisión (Modo Feria).")
+	} else {
+		lines = append(lines, "Estado: pendiente de transferencia.")
+	}
 
 	go n.send(strings.Join(lines, "\n"))
 }
