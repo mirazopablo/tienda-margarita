@@ -12,11 +12,13 @@ const (
 
 // PaginatedResponse is the standard envelope for paginated admin collections.
 type PaginatedResponse[T any] struct {
-	Items   []T  `json:"items"`
-	Total   int  `json:"total"`
-	Page    int  `json:"page"`
-	Limit   int  `json:"limit"`
-	HasMore bool `json:"has_more"`
+	Items      []T      `json:"items"`
+	Total      int      `json:"total"`
+	Page       int      `json:"page"`
+	Limit      int      `json:"limit"`
+	HasMore    bool     `json:"has_more"`
+	DeletedIDs []string `json:"deleted_ids,omitempty"`
+	ServerTime string   `json:"server_time,omitempty"`
 }
 
 // ParsePagination extracts page, limit, and SQL offset from query parameters.

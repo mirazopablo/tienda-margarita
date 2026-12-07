@@ -142,7 +142,17 @@ func (h *CatalogAdminHandler) ListProducts(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "failed to load products")
 		return
 	}
-	writeJSON(w, http.StatusOK, NewPaginatedResponse(products, total, page, limit))
+	res := NewPaginatedResponse(products, total, page, limit)
+	if filter.UpdatedSince != nil {
+		deletedIDs, err := h.repo.ListDeletedProductIDsSince(r.Context(), *filter.UpdatedSince)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load deleted product ids")
+			return
+		}
+		res.DeletedIDs = deletedIDs
+		res.ServerTime = time.Now().UTC().Format(time.RFC3339)
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (h *CatalogAdminHandler) CreateProduct(w http.ResponseWriter, r *http.Request) {
@@ -310,6 +320,29 @@ func (h *CatalogAdminHandler) GetVariantByCode(w http.ResponseWriter, r *http.Re
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "failed to lookup variant")
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *CatalogAdminHandler) BulkUpdatePrices(w http.ResponseWriter, r *http.Request) {
+	var input repository.BulkPricingInput
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON payload")
+		return
+	}
+	if input.PercentDelta < -90 || input.PercentDelta > 500 {
+		writeError(w, http.StatusBadRequest, "percent_delta must be between -90 and 500")
+		return
+	}
+	if input.RoundingStepCents < 0 {
+		writeError(w, http.StatusBadRequest, "rounding_step_cents must be non-negative")
+		return
+	}
+
+	res, err := h.repo.BulkUpdatePrices(r.Context(), input)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to process bulk pricing")
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
