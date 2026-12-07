@@ -23,6 +23,29 @@ export interface StoreSettings {
   updated_at: string;
 }
 
+export interface StoreBranding {
+  store_name: string;
+  logo_url: string;
+  storefront_url: string;
+  primary: string;
+  secondary: string;
+  accent: string;
+  background: string;
+}
+
+export interface StoreBootstrap {
+  branding: StoreBranding;
+  modules: Record<string, boolean>;
+  catalog_schema: {
+    business_type: string;
+    attributes: { key: string; label: string; type: string; required: boolean }[];
+  };
+  notification_channel: string;
+  timezone: string;
+  fair_mode_active: boolean;
+  fair_mode_message: string;
+}
+
 export interface Category {
   id: string;
   name: string;
