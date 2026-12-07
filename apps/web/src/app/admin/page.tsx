@@ -12,7 +12,10 @@ import {
   adminLogout,
   adminUpdateFairMode,
   adminUpdateOrderStatus,
+  adminUpdateStoreBranding,
   adminUpdateStoreSettings,
+  adminUploadImage,
+  getStoreBootstrap,
   getStoreSettings,
   resolveAssetUrl,
 } from "@/services/api";
@@ -21,6 +24,7 @@ import {
   type AdminUser,
   type Order,
   type OrderStatus,
+  type StoreBranding,
   type StoreSettings,
 } from "@/types/store";
 
@@ -102,6 +106,20 @@ export default function AdminDashboardPage() {
   const [savingFairMode, setSavingFairMode] = useState(false);
   const [fairModeSaved, setFairModeSaved] = useState(false);
 
+  const [branding, setBranding] = useState<StoreBranding>({
+    store_name: "",
+    logo_url: "",
+    storefront_url: "",
+    primary: "#111827",
+    secondary: "#4B5563",
+    accent: "#2563EB",
+    background: "#FFFFFF",
+  });
+  const [savingBranding, setSavingBranding] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [brandingSaved, setBrandingSaved] = useState(false);
+  const [brandingError, setBrandingError] = useState<string | null>(null);
+
   const [settings, setSettings] = useState<Omit<StoreSettings, "updated_at">>({
     store_name: "",
     whatsapp_number: "",
@@ -131,9 +149,10 @@ export default function AdminDashboardPage() {
         const me = await adminGetMe();
         if (!active) return;
         setUser(me);
-        const [initialOrders, currentSettings] = await Promise.all([
+        const [initialOrders, currentSettings, currentBootstrap] = await Promise.all([
           adminListOrders("all"),
           getStoreSettings(),
+          getStoreBootstrap().catch(() => null),
         ]);
         if (!active) return;
         setOrders(initialOrders);
@@ -148,6 +167,9 @@ export default function AdminDashboardPage() {
         });
         setFairModeActive(Boolean(currentSettings.fair_mode_active));
         setFairModeMessage(currentSettings.fair_mode_message ?? "");
+        if (currentBootstrap?.branding) {
+          setBranding(currentBootstrap.branding);
+        }
       } catch {
         if (active) {
           router.replace("/admin/login");
@@ -197,6 +219,40 @@ export default function AdminDashboardPage() {
       setFairModeSaved(true);
     } finally {
       setSavingFairMode(false);
+    }
+  }
+
+  async function handleLogoUpload(file: File | null) {
+    if (!file) return;
+    setUploadingLogo(true);
+    setBrandingError(null);
+    try {
+      const { url } = await adminUploadImage(file);
+      setBranding((prev) => ({ ...prev, logo_url: url }));
+    } catch (err) {
+      setBrandingError(
+        err instanceof Error ? err.message : "No se pudo subir el logo.",
+      );
+    } finally {
+      setUploadingLogo(false);
+    }
+  }
+
+  async function handleSaveBranding(e: FormEvent) {
+    e.preventDefault();
+    setSavingBranding(true);
+    setBrandingSaved(false);
+    setBrandingError(null);
+    try {
+      const updated = await adminUpdateStoreBranding(branding);
+      setBranding(updated.branding);
+      setBrandingSaved(true);
+    } catch (err) {
+      setBrandingError(
+        err instanceof Error ? err.message : "No se pudo guardar el branding.",
+      );
+    } finally {
+      setSavingBranding(false);
     }
   }
 
@@ -623,6 +679,139 @@ export default function AdminDashboardPage() {
                   className="rounded-theme bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-60"
                 >
                   {savingFairMode ? "Guardando..." : "Guardar Modo Feria"}
+                </button>
+              </form>
+            </section>
+
+            <section className="max-w-2xl rounded-theme border border-border bg-surface p-6">
+              <h2 className="text-2xl font-bold">
+                Identidad visual (Branding y Logo)
+              </h2>
+              <p className="mt-1 text-xs text-muted">
+                Centralizado en PostgreSQL para la app móvil (Pulso) y el storefront web.
+              </p>
+
+              <form onSubmit={handleSaveBranding} className="mt-4 space-y-4">
+                {brandingSaved && (
+                  <div className="rounded-md border border-primary/30 bg-subtle px-3 py-2 text-xs text-foreground">
+                    Identidad visual actualizada correctamente.
+                  </div>
+                )}
+                {brandingError && (
+                  <div
+                    role="alert"
+                    className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800"
+                  >
+                    {brandingError}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-4">
+                  {branding.logo_url ? (
+                    <Image
+                      src={resolveAssetUrl(branding.logo_url)}
+                      alt="Logo de la tienda"
+                      width={56}
+                      height={56}
+                      unoptimized
+                      className="h-14 w-14 rounded-full border border-border object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-14 w-14 items-center justify-center rounded-full border border-dashed border-border text-xs text-muted">
+                      Sin logo
+                    </div>
+                  )}
+                  <div className="flex-1 space-y-1.5">
+                    <label
+                      htmlFor="brand-logo-file"
+                      className="block text-xs font-medium text-muted"
+                    >
+                      Subir logo (PNG, JPG o WebP)
+                    </label>
+                    <input
+                      id="brand-logo-file"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      disabled={uploadingLogo}
+                      onChange={(e) =>
+                        void handleLogoUpload(e.target.files?.[0] ?? null)
+                      }
+                      className="block w-full text-xs text-muted file:mr-3 file:rounded-md file:border file:border-border file:bg-subtle file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-foreground"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="brand-storefront-url"
+                    className="block text-xs font-medium text-muted"
+                  >
+                    URL pública de la tienda (storefront_url)
+                  </label>
+                  <input
+                    id="brand-storefront-url"
+                    type="url"
+                    value={branding.storefront_url}
+                    onChange={(e) =>
+                      setBranding({ ...branding, storefront_url: e.target.value })
+                    }
+                    placeholder="https://tienda.ejemplo.com"
+                    className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {(
+                    [
+                      ["primary", "Color primario"],
+                      ["secondary", "Color secundario"],
+                      ["accent", "Color acento"],
+                      ["background", "Fondo claro (#333333 legible)"],
+                    ] as const
+                  ).map(([field, label]) => (
+                    <div key={field}>
+                      <label
+                        htmlFor={`brand-${field}`}
+                        className="block text-xs font-medium text-muted"
+                      >
+                        {label}
+                      </label>
+                      <div className="mt-1 flex items-center gap-2">
+                        <input
+                          type="color"
+                          aria-label={label}
+                          value={
+                            /^#[0-9A-Fa-f]{6}$/.test(branding[field])
+                              ? branding[field]
+                              : "#111827"
+                          }
+                          onChange={(e) =>
+                            setBranding({ ...branding, [field]: e.target.value })
+                          }
+                          className="h-9 w-11 cursor-pointer rounded border border-border bg-background p-0.5"
+                        />
+                        <input
+                          id={`brand-${field}`}
+                          type="text"
+                          required
+                          pattern="^#[0-9A-Fa-f]{6}$"
+                          value={branding[field]}
+                          onChange={(e) =>
+                            setBranding({ ...branding, [field]: e.target.value })
+                          }
+                          className="w-full rounded-md border border-border bg-background px-3 py-1.5 font-mono text-xs"
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingBranding || uploadingLogo}
+                  className="rounded-theme bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-60"
+                >
+                  {savingBranding ? "Guardando..." : "Guardar Branding"}
                 </button>
               </form>
             </section>

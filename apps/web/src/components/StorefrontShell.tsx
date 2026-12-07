@@ -1,9 +1,10 @@
 "use client";
 
 import Image from "next/image";
-import { useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore, type CSSProperties } from "react";
 import { storeConfig } from "@/config/store.config";
-import type { Category, Product, ProductVariant, StoreSettings } from "@/types/store";
+import { resolveAssetUrl } from "@/services/api";
+import type { Category, Product, ProductVariant, StoreBranding, StoreSettings } from "@/types/store";
 import { CartDialog, type CartItem } from "./CartDialog";
 import { ProductCard } from "./ProductCard";
 
@@ -11,6 +12,7 @@ interface StorefrontShellProps {
   categories: Category[];
   products: Product[];
   storeSettings?: StoreSettings | null;
+  branding?: StoreBranding | null;
 }
 
 const CART_STORAGE_KEY = "tiendas_multiples_demo_cart";
@@ -64,6 +66,7 @@ export function StorefrontShell({
   categories,
   products,
   storeSettings,
+  branding,
 }: StorefrontShellProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -74,6 +77,21 @@ export function StorefrontShell({
   );
   const [cartOpen, setCartOpen] = useState(false);
   const [logoError, setLogoError] = useState(false);
+
+  const resolvedStoreName = branding?.store_name?.trim() || storeConfig.storeName;
+  const resolvedLogoSrc = branding?.logo_url?.trim()
+    ? resolveAssetUrl(branding.logo_url)
+    : storeConfig.logoPath;
+  const isRemoteLogo = resolvedLogoSrc.startsWith("http://") || resolvedLogoSrc.startsWith("https://");
+
+  const themeVars: CSSProperties | undefined = branding
+    ? ({
+        "--brand-primary": branding.primary,
+        "--brand-secondary": branding.secondary,
+        "--brand-accent": branding.accent,
+        "--surface-background": branding.background,
+      } as CSSProperties)
+    : undefined;
 
   const categoryMap = new Map(categories.map((c) => [c.id, c.name]));
 
@@ -135,27 +153,28 @@ export function StorefrontShell({
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="min-h-screen flex flex-col bg-background" style={themeVars}>
       <header className="sticky top-0 z-20 border-b border-border bg-surface/95 backdrop-blur-xs">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-3 py-2.5 sm:gap-4 sm:px-4 sm:py-3.5">
           <a href="#" className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             {!logoError ? (
               <Image
-                src={storeConfig.logoPath}
-                alt={`Logo ${storeConfig.storeName}`}
+                src={resolvedLogoSrc}
+                alt={`Logo ${resolvedStoreName}`}
                 width={44}
                 height={44}
+                unoptimized={isRemoteLogo}
                 onError={() => setLogoError(true)}
                 className="h-10 w-10 shrink-0 rounded-full border border-border object-cover sm:h-11 sm:w-11"
               />
             ) : (
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-subtle font-serif text-lg font-bold text-primary sm:h-11 sm:w-11">
-                {storeConfig.storeName.charAt(0)}
+                {resolvedStoreName.charAt(0)}
               </span>
             )}
             <div className="min-w-0">
               <span className="font-display block truncate text-lg font-bold leading-none text-foreground sm:text-xl">
-                {storeConfig.storeName}
+                {resolvedStoreName}
               </span>
               <span className="block truncate text-[10px] tracking-wider text-muted uppercase sm:text-[11px]">
                 {storeConfig.tagline}
@@ -228,11 +247,12 @@ export function StorefrontShell({
               <div className="relative flex aspect-square w-40 items-center justify-center rounded-full border-2 border-primary/25 bg-surface p-3 shadow-sm sm:w-64 sm:p-4 lg:w-80">
                 {!logoError ? (
                   <Image
-                    src={storeConfig.logoPath}
-                    alt={`Emblema ${storeConfig.storeName}`}
+                    src={resolvedLogoSrc}
+                    alt={`Emblema ${resolvedStoreName}`}
                     width={320}
                     height={320}
                     priority
+                    unoptimized={isRemoteLogo}
                     onError={() => setLogoError(true)}
                     className="h-full w-full rounded-full object-cover"
                   />
