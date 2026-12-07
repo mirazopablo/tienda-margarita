@@ -307,7 +307,9 @@ export function StorefrontShell({
 
           {filteredProducts.length === 0 ? (
             <div className="mt-10 rounded-theme border border-border bg-surface p-10 text-center text-sm text-muted">
-              No encontramos productos que coincidan con tu búsqueda.
+              {products.length === 0
+                ? "Todavía no hay productos publicados en esta tienda."
+                : "No encontramos productos que coincidan con tu búsqueda."}
             </div>
           ) : (
             <div className="mt-6 grid gap-4 sm:mt-8 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">
