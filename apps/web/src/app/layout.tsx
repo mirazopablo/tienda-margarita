@@ -18,6 +18,14 @@ const bodyFont = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: `${storeConfig.storeName} — ${storeConfig.tagline}`,
   description: storeConfig.description,
+  icons: storeConfig.faviconPath
+    ? { icon: storeConfig.faviconPath }
+    : undefined,
+  openGraph: {
+    title: `${storeConfig.storeName} — ${storeConfig.tagline}`,
+    description: storeConfig.description,
+    images: storeConfig.ogImagePath ? [storeConfig.ogImagePath] : undefined,
+  },
 };
 
 export default function RootLayout({

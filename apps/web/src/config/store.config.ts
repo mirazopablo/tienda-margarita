@@ -5,6 +5,8 @@ export interface StoreConfig {
   locale: string;
   currency: string;
   logoPath: string;
+  ogImagePath?: string;
+  faviconPath?: string;
   whatsappDemoNumber: string;
   bankDemo: {
     bankName: string;
@@ -36,6 +38,8 @@ export const storeConfig: StoreConfig = {
   locale: "es-AR",
   currency: "ARS",
   logoPath: "/brand/logo.jpg",
+  ogImagePath: "/brand/og.jpeg",
+  faviconPath: "/brand/favicon.jpeg",
   whatsappDemoNumber: "5491100000000",
   bankDemo: {
     bankName: "Banco Ejemplo",
