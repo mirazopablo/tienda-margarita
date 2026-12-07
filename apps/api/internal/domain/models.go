@@ -26,7 +26,14 @@ const (
 	DeliveryShipping DeliveryType = "shipping"
 )
 
-// User represents either an admin operator or a passwordless client buyer.
+// User role constants.
+const (
+	RoleAdmin  = "admin"
+	RoleStaff  = "staff"
+	RoleClient = "client"
+)
+
+// User represents a backoffice operator (admin/staff) or a passwordless client buyer.
 type User struct {
 	ID           string    `json:"id"`
 	Email        string    `json:"email"`
@@ -38,6 +45,19 @@ type User struct {
 	PasswordHash *string   `json:"-"`
 	IsActive     bool      `json:"is_active"`
 	CreatedAt    time.Time `json:"created_at"`
+}
+
+// RefreshToken represents a persisted rotating refresh token record.
+type RefreshToken struct {
+	ID         string     `json:"id"`
+	UserID     string     `json:"user_id"`
+	TokenHash  string     `json:"-"`
+	FamilyID   string     `json:"family_id"`
+	DeviceInfo string     `json:"device_info"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	ReplacedBy *string    `json:"replaced_by,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
 }
 
 // StoreSettings holds operational details editable from the admin panel.
