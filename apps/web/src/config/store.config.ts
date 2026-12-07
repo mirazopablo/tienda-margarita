@@ -7,6 +7,7 @@ export interface StoreConfig {
   logoPath: string;
   ogImagePath?: string;
   faviconPath?: string;
+  useMockCatalog?: boolean;
   whatsappDemoNumber: string;
   bankDemo: {
     bankName: string;
