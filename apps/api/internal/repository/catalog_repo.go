@@ -29,7 +29,8 @@ func (r *CatalogRepository) GetStoreSettings(ctx context.Context) (domain.StoreS
 	var s domain.StoreSettings
 	err := r.pool.QueryRow(ctx, `
 		SELECT store_name, whatsapp_number, bank_name, bank_account_holder,
-		       bank_cbu_cvu, bank_alias, transfer_instructions, updated_at
+		       bank_cbu_cvu, bank_alias, transfer_instructions,
+		       fair_mode_active, fair_mode_message, fair_mode_updated_at, updated_at
 		FROM store_settings
 		WHERE id = 1
 	`).Scan(
@@ -40,12 +41,21 @@ func (r *CatalogRepository) GetStoreSettings(ctx context.Context) (domain.StoreS
 		&s.BankCBUCVU,
 		&s.BankAlias,
 		&s.TransferInstructions,
+		&s.FairModeActive,
+		&s.FairModeMessage,
+		&s.FairModeUpdatedAt,
 		&s.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StoreSettings{}, ErrNotFound
 	}
 	return s, err
+}
+
+func (r *CatalogRepository) GetNotificationChannel(ctx context.Context) (string, error) {
+	var ch string
+	err := r.pool.QueryRow(ctx, `SELECT notification_channel FROM store_settings WHERE id = 1`).Scan(&ch)
+	return ch, err
 }
 
 func (r *CatalogRepository) GetStoreBootstrap(ctx context.Context) (domain.StoreBootstrap, error) {
@@ -58,9 +68,12 @@ func (r *CatalogRepository) GetStoreBootstrap(ctx context.Context) (domain.Store
 		catalogSchemaRaw    []byte
 		notificationChannel string
 		timezone            string
+		fairModeActive      bool
+		fairModeMessage     string
 	)
 	err := r.pool.QueryRow(ctx, `
-		SELECT store_name, logo_url, storefront_url, branding, modules, catalog_schema, notification_channel, timezone
+		SELECT store_name, logo_url, storefront_url, branding, modules, catalog_schema,
+		       notification_channel, timezone, fair_mode_active, fair_mode_message
 		FROM store_settings
 		WHERE id = 1
 	`).Scan(
@@ -72,6 +85,8 @@ func (r *CatalogRepository) GetStoreBootstrap(ctx context.Context) (domain.Store
 		&catalogSchemaRaw,
 		&notificationChannel,
 		&timezone,
+		&fairModeActive,
+		&fairModeMessage,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StoreBootstrap{}, ErrNotFound
@@ -113,6 +128,8 @@ func (r *CatalogRepository) GetStoreBootstrap(ctx context.Context) (domain.Store
 		CatalogSchema:       schema,
 		NotificationChannel: notificationChannel,
 		Timezone:            timezone,
+		FairModeActive:      fairModeActive,
+		FairModeMessage:     fairModeMessage,
 	}, nil
 }
 

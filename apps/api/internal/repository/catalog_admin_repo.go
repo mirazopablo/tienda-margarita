@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -96,6 +97,27 @@ type AdminProductFilter struct {
 	UpdatedSince *time.Time
 	Limit        int
 	Offset       int
+}
+
+type BulkPricingInput struct {
+	CategoryID        *string `json:"category_id"`
+	PercentDelta      float64 `json:"percent_delta"`
+	RoundingStepCents int64   `json:"rounding_step_cents"`
+	Preview           bool    `json:"preview"`
+}
+
+type BulkPricingSampleItem struct {
+	VariantID     string `json:"variant_id"`
+	ProductName   string `json:"product_name"`
+	SKU           string `json:"sku"`
+	OldPriceCents int64  `json:"old_price_cents"`
+	NewPriceCents int64  `json:"new_price_cents"`
+}
+
+type BulkPricingResult struct {
+	Preview               bool                    `json:"preview"`
+	AffectedVariantsCount int                     `json:"affected_variants_count"`
+	Sample                []BulkPricingSampleItem `json:"sample"`
 }
 
 // CatalogAdminRepository handles admin CRUD for categories, products, variants, and images.
@@ -418,6 +440,30 @@ func (r *CatalogAdminRepository) ListProductsPaginated(
 	iRows.Close()
 
 	return products, total, nil
+}
+
+func (r *CatalogAdminRepository) ListDeletedProductIDsSince(ctx context.Context, since time.Time) ([]string, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id
+		FROM products
+		WHERE deleted_at >= $1
+		   OR (is_active = FALSE AND updated_at >= $1)
+		ORDER BY updated_at DESC
+	`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ids := make([]string, 0)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 func (r *CatalogAdminRepository) CreateProduct(ctx context.Context, input AdminCreateProductInput) (domain.Product, error) {
@@ -825,6 +871,128 @@ func (r *CatalogAdminRepository) FindVariantByCode(ctx context.Context, code str
 	}
 	if primaryImg != nil {
 		res.PrimaryImageURL = *primaryImg
+	}
+	return res, nil
+}
+
+// ComputeBulkPrice calculates a new price in cents with optional rounding step.
+func ComputeBulkPrice(oldPriceCents int64, percentDelta float64, roundingStepCents int64) int64 {
+	raw := math.Round(float64(oldPriceCents) * (1.0 + percentDelta/100.0))
+	if roundingStepCents > 1 {
+		step := float64(roundingStepCents)
+		raw = math.Round(raw/step) * step
+	}
+	if raw < 0 {
+		return 0
+	}
+	return int64(raw)
+}
+
+func (r *CatalogAdminRepository) BulkUpdatePrices(
+	ctx context.Context,
+	input BulkPricingInput,
+) (BulkPricingResult, error) {
+	conditions := []string{
+		"pv.deleted_at IS NULL",
+		"p.deleted_at IS NULL",
+		"pv.is_active = TRUE",
+		"p.is_active = TRUE",
+	}
+	var args []any
+	if input.CategoryID != nil && strings.TrimSpace(*input.CategoryID) != "" {
+		args = append(args, strings.TrimSpace(*input.CategoryID))
+		conditions = append(conditions, fmt.Sprintf("p.category_id = $%d", len(args)))
+	}
+
+	query := fmt.Sprintf(`
+		SELECT pv.id, pv.product_id, p.name, pv.sku, pv.price_cents
+		FROM product_variants pv
+		JOIN products p ON p.id = pv.product_id
+		WHERE %s
+		ORDER BY p.name ASC, pv.sku ASC
+	`, strings.Join(conditions, " AND "))
+
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return BulkPricingResult{}, err
+	}
+	defer rows.Close()
+
+	type variantRow struct {
+		id        string
+		productID string
+		name      string
+		sku       string
+		oldPrice  int64
+		newPrice  int64
+	}
+	var targets []variantRow
+	for rows.Next() {
+		var vr variantRow
+		if err := rows.Scan(&vr.id, &vr.productID, &vr.name, &vr.sku, &vr.oldPrice); err != nil {
+			return BulkPricingResult{}, err
+		}
+		vr.newPrice = ComputeBulkPrice(vr.oldPrice, input.PercentDelta, input.RoundingStepCents)
+		targets = append(targets, vr)
+	}
+	if err := rows.Err(); err != nil {
+		return BulkPricingResult{}, err
+	}
+
+	sampleLimit := 20
+	if len(targets) < sampleLimit {
+		sampleLimit = len(targets)
+	}
+	sample := make([]BulkPricingSampleItem, 0, sampleLimit)
+	for i := 0; i < sampleLimit; i++ {
+		sample = append(sample, BulkPricingSampleItem{
+			VariantID:     targets[i].id,
+			ProductName:   targets[i].name,
+			SKU:           targets[i].sku,
+			OldPriceCents: targets[i].oldPrice,
+			NewPriceCents: targets[i].newPrice,
+		})
+	}
+
+	res := BulkPricingResult{
+		Preview:               input.Preview,
+		AffectedVariantsCount: len(targets),
+		Sample:                sample,
+	}
+	if input.Preview || len(targets) == 0 {
+		return res, nil
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return BulkPricingResult{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	productIDSet := make(map[string]struct{})
+	for _, t := range targets {
+		if _, err := tx.Exec(ctx, `
+			UPDATE product_variants
+			SET price_cents = $1, updated_at = NOW()
+			WHERE id = $2
+		`, t.newPrice, t.id); err != nil {
+			return BulkPricingResult{}, err
+		}
+		productIDSet[t.productID] = struct{}{}
+	}
+
+	productIDs := make([]string, 0, len(productIDSet))
+	for pid := range productIDSet {
+		productIDs = append(productIDs, pid)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE products SET updated_at = NOW() WHERE id = ANY($1)
+	`, productIDs); err != nil {
+		return BulkPricingResult{}, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return BulkPricingResult{}, err
 	}
 	return res, nil
 }
