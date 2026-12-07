@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Tiendas Múltiples — Mobile & Storefront API
-  version: 1.1.0
+  version: 1.2.0
   description: >
-    Contrato REST definitivo (Bloques P0 + P1) para el ecosistema móvil (`api-pipi`) y el storefront/backoffice (`tiendas-multiples`).
+    Contrato REST definitivo (Bloques P0 + P1 + Branding administrable) para el ecosistema móvil (`api-pipi` / Pulso) y el storefront/backoffice (`tiendas-multiples`).
     Todos los montos monetarios se expresan en centavos (`int64`).
 servers:
   - url: https://api.example.com/{store_slug}
@@ -613,6 +613,60 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/StoreSettings" }
+        "403": { $ref: "#/components/responses/Error403" }
+
+  /api/v1/admin/store/branding:
+    put:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Actualizar nombre, logo, storefront_url y paleta hex (solo admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [primary, secondary, accent, background]
+              properties:
+                store_name: { type: string }
+                logo_url: { type: string, description: "Vacío, /uploads/... o https://..." }
+                storefront_url: { type: string, format: uri }
+                primary: { type: string, pattern: "^#[0-9A-Fa-f]{6}$" }
+                secondary: { type: string, pattern: "^#[0-9A-Fa-f]{6}$" }
+                accent: { type: string, pattern: "^#[0-9A-Fa-f]{6}$" }
+                background: { type: string, pattern: "^#[0-9A-Fa-f]{6}$", description: "Debe tener contraste >= 4.5:1 con texto #333333" }
+      responses:
+        "200":
+          description: Bootstrap actualizado con la nueva identidad visual
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StoreBootstrap" }
+        "400": { $ref: "#/components/responses/Error400" }
+        "403": { $ref: "#/components/responses/Error403" }
+
+  /api/v1/admin/store/bootstrap-config:
+    put:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Actualizar módulos, esquema de catálogo, canal de notificación y zona horaria (solo admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                modules: { type: object }
+                catalog_schema: { type: object }
+                notification_channel: { type: string, enum: [telegram, push, both] }
+                timezone: { type: string, example: America/Argentina/Buenos_Aires }
+      responses:
+        "200":
+          description: Configuración modular actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StoreBootstrap" }
+        "400": { $ref: "#/components/responses/Error400" }
         "403": { $ref: "#/components/responses/Error403" }
 
   /api/v1/admin/categories:

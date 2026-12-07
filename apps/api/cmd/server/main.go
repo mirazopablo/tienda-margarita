@@ -67,13 +67,21 @@ func main() {
 	}
 	dispatcher := notify.NewChannelDispatcher(tgNotifier, fcmNotifier, catalogRepo.GetNotificationChannel)
 
-	catalogHandler := handler.NewCatalogHandler(catalogRepo)
+	catalogHandler := handler.NewCatalogHandler(catalogRepo, handler.BrandingDefaults{
+		StorefrontURL: cfg.StorefrontURL,
+		LogoURL:       cfg.DefaultLogoURL,
+		Primary:       cfg.ThemePrimary,
+		Secondary:     cfg.ThemeSecondary,
+		Accent:        cfg.ThemeAccent,
+		Background:    cfg.ThemeBackground,
+	})
 	catalogAdminHandler := handler.NewCatalogAdminHandler(catalogAdminRepo, store)
 	orderHandler := handler.NewOrderHandler(orderRepo, store, dispatcher)
 	adminHandler := handler.NewAdminHandler(
 		orderRepo,
 		authRepo,
 		pushRepo,
+		store,
 		cfg.JWTSecret,
 		cfg.CookieSecure,
 		cfg.AccessTokenTTL,
@@ -123,6 +131,8 @@ func main() {
 	adminMux.HandleFunc("PATCH /api/v1/admin/orders/{id}/status", adminHandler.UpdateOrderStatus)
 	adminMux.HandleFunc("GET /api/v1/admin/dashboard/today", adminHandler.GetTodayDashboard)
 	adminMux.HandleFunc("PUT /api/v1/admin/store/settings", auth.RequireAdminOnly(adminHandler.UpdateStoreSettings))
+	adminMux.HandleFunc("PUT /api/v1/admin/store/branding", auth.RequireAdminOnly(adminHandler.UpdateStoreBranding))
+	adminMux.HandleFunc("PUT /api/v1/admin/store/bootstrap-config", auth.RequireAdminOnly(adminHandler.UpdateBootstrapConfig))
 	adminMux.HandleFunc("PATCH /api/v1/admin/store/fair-mode", adminHandler.UpdateFairMode)
 	adminMux.HandleFunc("POST /api/v1/admin/devices/push-token", adminHandler.RegisterPushToken)
 	adminMux.HandleFunc("DELETE /api/v1/admin/devices/push-token", adminHandler.DeletePushToken)

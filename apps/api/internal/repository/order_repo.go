@@ -683,6 +683,176 @@ func (r *OrderRepository) UpdateStoreSettings(ctx context.Context, s domain.Stor
 	return updated, err
 }
 
+func (r *OrderRepository) UpdateStoreBranding(
+	ctx context.Context,
+	b domain.StoreBranding,
+) (previousLogoURL string, updated domain.StoreBootstrap, err error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return "", domain.StoreBootstrap{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := tx.QueryRow(ctx, `SELECT logo_url FROM store_settings WHERE id = 1 FOR UPDATE`).Scan(&previousLogoURL); err != nil {
+		return "", domain.StoreBootstrap{}, err
+	}
+
+	brandingJSON, err := json.Marshal(map[string]string{
+		"primary":    strings.ToUpper(strings.TrimSpace(b.Primary)),
+		"secondary":  strings.ToUpper(strings.TrimSpace(b.Secondary)),
+		"accent":     strings.ToUpper(strings.TrimSpace(b.Accent)),
+		"background": strings.ToUpper(strings.TrimSpace(b.Background)),
+	})
+	if err != nil {
+		return "", domain.StoreBootstrap{}, err
+	}
+
+	var (
+		storeName           string
+		logoURL             string
+		storefrontURL       string
+		brandingRaw         []byte
+		modulesRaw          []byte
+		catalogSchemaRaw    []byte
+		notificationChannel string
+		timezone            string
+		fairModeActive      bool
+		fairModeMessage     string
+	)
+	err = tx.QueryRow(ctx, `
+		UPDATE store_settings
+		SET store_name = CASE WHEN $1 <> '' THEN $1 ELSE store_name END,
+		    logo_url = $2,
+		    storefront_url = $3,
+		    branding = $4,
+		    updated_at = NOW()
+		WHERE id = 1
+		RETURNING store_name, logo_url, storefront_url, branding, modules, catalog_schema,
+		          notification_channel, timezone, fair_mode_active, fair_mode_message
+	`,
+		strings.TrimSpace(b.StoreName),
+		strings.TrimSpace(b.LogoURL),
+		strings.TrimRight(strings.TrimSpace(b.StorefrontURL), "/"),
+		brandingJSON,
+	).Scan(
+		&storeName, &logoURL, &storefrontURL, &brandingRaw, &modulesRaw, &catalogSchemaRaw,
+		&notificationChannel, &timezone, &fairModeActive, &fairModeMessage,
+	)
+	if err != nil {
+		return "", domain.StoreBootstrap{}, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return "", domain.StoreBootstrap{}, err
+	}
+
+	bootstrap, err := buildStoreBootstrap(
+		storeName, logoURL, storefrontURL, brandingRaw, modulesRaw, catalogSchemaRaw,
+		notificationChannel, timezone, fairModeActive, fairModeMessage,
+	)
+	return previousLogoURL, bootstrap, err
+}
+
+func (r *OrderRepository) UpdateBootstrapConfig(
+	ctx context.Context,
+	modules domain.StoreModules,
+	schema domain.CatalogSchema,
+	notificationChannel string,
+	timezone string,
+) (domain.StoreBootstrap, error) {
+	modulesJSON, err := json.Marshal(modules)
+	if err != nil {
+		return domain.StoreBootstrap{}, err
+	}
+	if schema.Attributes == nil {
+		schema.Attributes = []domain.CatalogAttributeSchema{}
+	}
+	schemaJSON, err := json.Marshal(schema)
+	if err != nil {
+		return domain.StoreBootstrap{}, err
+	}
+
+	var (
+		storeName        string
+		logoURL          string
+		storefrontURL    string
+		brandingRaw      []byte
+		modulesRaw       []byte
+		catalogSchemaRaw []byte
+		notifChannel     string
+		tz               string
+		fairModeActive   bool
+		fairModeMessage  string
+	)
+	err = r.pool.QueryRow(ctx, `
+		UPDATE store_settings
+		SET modules = $1,
+		    catalog_schema = $2,
+		    notification_channel = $3,
+		    timezone = $4,
+		    updated_at = NOW()
+		WHERE id = 1
+		RETURNING store_name, logo_url, storefront_url, branding, modules, catalog_schema,
+		          notification_channel, timezone, fair_mode_active, fair_mode_message
+	`, modulesJSON, schemaJSON, notificationChannel, timezone).Scan(
+		&storeName, &logoURL, &storefrontURL, &brandingRaw, &modulesRaw, &catalogSchemaRaw,
+		&notifChannel, &tz, &fairModeActive, &fairModeMessage,
+	)
+	if err != nil {
+		return domain.StoreBootstrap{}, err
+	}
+
+	return buildStoreBootstrap(
+		storeName, logoURL, storefrontURL, brandingRaw, modulesRaw, catalogSchemaRaw,
+		notifChannel, tz, fairModeActive, fairModeMessage,
+	)
+}
+
+func buildStoreBootstrap(
+	storeName, logoURL, storefrontURL string,
+	brandingRaw, modulesRaw, catalogSchemaRaw []byte,
+	notificationChannel, timezone string,
+	fairModeActive bool,
+	fairModeMessage string,
+) (domain.StoreBootstrap, error) {
+	var branding domain.StoreBranding
+	if len(brandingRaw) > 0 {
+		if err := json.Unmarshal(brandingRaw, &branding); err != nil {
+			return domain.StoreBootstrap{}, err
+		}
+	}
+	branding.StoreName = storeName
+	branding.LogoURL = logoURL
+	branding.StorefrontURL = storefrontURL
+
+	var modules domain.StoreModules
+	if len(modulesRaw) > 0 {
+		if err := json.Unmarshal(modulesRaw, &modules); err != nil {
+			return domain.StoreBootstrap{}, err
+		}
+	}
+
+	var schema domain.CatalogSchema
+	if len(catalogSchemaRaw) > 0 {
+		if err := json.Unmarshal(catalogSchemaRaw, &schema); err != nil {
+			return domain.StoreBootstrap{}, err
+		}
+	}
+	if schema.Attributes == nil {
+		schema.Attributes = []domain.CatalogAttributeSchema{}
+	}
+
+	return domain.StoreBootstrap{
+		Branding:            branding,
+		Modules:             modules,
+		CatalogSchema:       schema,
+		NotificationChannel: notificationChannel,
+		Timezone:            timezone,
+		FairModeActive:      fairModeActive,
+		FairModeMessage:     fairModeMessage,
+	}, nil
+}
+
 func (r *OrderRepository) UpdateFairMode(ctx context.Context, active bool, message string) (domain.StoreSettings, error) {
 	var updated domain.StoreSettings
 	err := r.pool.QueryRow(ctx, `

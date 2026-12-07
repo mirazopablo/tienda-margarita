@@ -21,6 +21,12 @@ type Config struct {
 	FCMProjectID     string
 	FCMClientEmail   string
 	FCMPrivateKey    string
+	StorefrontURL    string
+	DefaultLogoURL   string
+	ThemePrimary     string
+	ThemeSecondary   string
+	ThemeAccent      string
+	ThemeBackground  string
 	AccessTokenTTL   time.Duration
 	RefreshTokenTTL  time.Duration
 }
@@ -42,6 +48,12 @@ func Load() (Config, error) {
 		FCMProjectID:     strings.TrimSpace(os.Getenv("FCM_PROJECT_ID")),
 		FCMClientEmail:   strings.TrimSpace(os.Getenv("FCM_CLIENT_EMAIL")),
 		FCMPrivateKey:    strings.ReplaceAll(strings.TrimSpace(os.Getenv("FCM_PRIVATE_KEY")), `\n`, "\n"),
+		StorefrontURL:    strings.TrimRight(strings.TrimSpace(os.Getenv("STOREFRONT_URL")), "/"),
+		DefaultLogoURL:   strings.TrimSpace(os.Getenv("DEFAULT_LOGO_URL")),
+		ThemePrimary:     strings.TrimSpace(os.Getenv("THEME_PRIMARY")),
+		ThemeSecondary:   strings.TrimSpace(os.Getenv("THEME_SECONDARY")),
+		ThemeAccent:      strings.TrimSpace(os.Getenv("THEME_ACCENT")),
+		ThemeBackground:  strings.TrimSpace(os.Getenv("THEME_BACKGROUND")),
 		AccessTokenTTL:   time.Duration(accessMinutes) * time.Minute,
 		RefreshTokenTTL:  time.Duration(refreshDays) * 24 * time.Hour,
 	}
