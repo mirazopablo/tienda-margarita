@@ -1,0 +1,42 @@
+# Plantilla de despliegue en VPS para el servicio central del ecosistema móvil (cmd/central)
+# Copiar junto a un .env mínimo y una carpeta ./central-data/ con tenants.json, app-version.json, ota/ y apk/.
+
+services:
+  mobile-central:
+    image: ghcr.io/${GHCR_REPO}-api:latest
+    container_name: mobile_central_prod
+    command: ["/app/central"]
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - CENTRAL_PORT=8081
+      - CENTRAL_DATA_DIR=/app/central-data
+      - PUBLIC_BASE_URL=${CENTRAL_PUBLIC_BASE_URL}
+      - CORS_ORIGIN=${CORS_ORIGIN:-*}
+    volumes:
+      - ./central-data:/app/central-data
+    networks:
+      - mired2
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+        reservations:
+          memory: 16M
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=mired2"
+
+      # Ej: Host(`central.midominio.com.ar`)
+      - "traefik.http.routers.mobile-central.rule=Host(`${CENTRAL_HOST}`)"
+      - "traefik.http.routers.mobile-central.entrypoints=web"
+      - "traefik.http.routers.mobile-central.priority=100"
+      - "traefik.http.services.mobile-central.loadbalancer.server.port=8081"
+
+      - "com.centurylinklabs.watchtower.enable=true"
+
+networks:
+  mired2:
+    external: true
+

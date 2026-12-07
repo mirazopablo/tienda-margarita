@@ -31,6 +31,20 @@ func (h *CatalogHandler) GetStoreSettings(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, settings)
 }
 
+func (h *CatalogHandler) GetStoreBootstrap(w http.ResponseWriter, r *http.Request) {
+	bootstrap, err := h.repo.GetStoreBootstrap(r.Context())
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "store settings not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load store bootstrap")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	writeJSON(w, http.StatusOK, bootstrap)
+}
+
 func (h *CatalogHandler) ListCategories(w http.ResponseWriter, r *http.Request) {
 	categories, err := h.repo.ListCategories(r.Context())
 	if err != nil {

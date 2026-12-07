@@ -26,7 +26,14 @@ const (
 	DeliveryShipping DeliveryType = "shipping"
 )
 
-// User represents either an admin operator or a passwordless client buyer.
+// User role constants.
+const (
+	RoleAdmin  = "admin"
+	RoleStaff  = "staff"
+	RoleClient = "client"
+)
+
+// User represents a backoffice operator (admin/staff) or a passwordless client buyer.
 type User struct {
 	ID           string    `json:"id"`
 	Email        string    `json:"email"`
@@ -40,6 +47,19 @@ type User struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
+// RefreshToken represents a persisted rotating refresh token record.
+type RefreshToken struct {
+	ID         string     `json:"id"`
+	UserID     string     `json:"user_id"`
+	TokenHash  string     `json:"-"`
+	FamilyID   string     `json:"family_id"`
+	DeviceInfo string     `json:"device_info"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	ReplacedBy *string    `json:"replaced_by,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
 // StoreSettings holds operational details editable from the admin panel.
 type StoreSettings struct {
 	StoreName            string    `json:"store_name"`
@@ -50,6 +70,54 @@ type StoreSettings struct {
 	BankAlias            string    `json:"bank_alias"`
 	TransferInstructions string    `json:"transfer_instructions"`
 	UpdatedAt            time.Time `json:"updated_at"`
+}
+
+// StoreBranding holds visual theming and public identity for client apps.
+type StoreBranding struct {
+	StoreName     string `json:"store_name"`
+	LogoURL       string `json:"logo_url"`
+	StorefrontURL string `json:"storefront_url"`
+	Primary       string `json:"primary"`
+	Secondary     string `json:"secondary"`
+	Accent        string `json:"accent"`
+	Background    string `json:"background"`
+}
+
+// StoreModules holds feature flags controlling active capabilities per store.
+type StoreModules struct {
+	Orders            bool `json:"orders"`
+	Catalog           bool `json:"catalog"`
+	MultiImages       bool `json:"multi_images"`
+	BarcodeScanner    bool `json:"barcode_scanner"`
+	WhatsAppNotify    bool `json:"whatsapp_notify"`
+	OfflineFairMode   bool `json:"offline_fair_mode"`
+	PosExpress        bool `json:"pos_express"`
+	BulkPricing       bool `json:"bulk_pricing"`
+	QRLabels          bool `json:"qr_labels"`
+	PushNotifications bool `json:"push_notifications"`
+}
+
+// CatalogAttributeSchema defines a suggested dynamic attribute for a store's business type.
+type CatalogAttributeSchema struct {
+	Key      string `json:"key"`
+	Label    string `json:"label"`
+	Type     string `json:"type"`
+	Required bool   `json:"required"`
+}
+
+// CatalogSchema defines the business vertical and suggested product attributes.
+type CatalogSchema struct {
+	BusinessType string                   `json:"business_type"`
+	Attributes   []CatalogAttributeSchema `json:"attributes"`
+}
+
+// StoreBootstrap is the public startup payload consumed by mobile and client apps.
+type StoreBootstrap struct {
+	Branding            StoreBranding `json:"branding"`
+	Modules             StoreModules  `json:"modules"`
+	CatalogSchema       CatalogSchema `json:"catalog_schema"`
+	NotificationChannel string        `json:"notification_channel"`
+	Timezone            string        `json:"timezone"`
 }
 
 // Category represents a product category (optionally nested).
@@ -82,8 +150,10 @@ type ProductVariant struct {
 	ID         string          `json:"id"`
 	ProductID  string          `json:"product_id"`
 	SKU        string          `json:"sku"`
+	Barcode    *string         `json:"barcode,omitempty"`
 	PriceCents int64           `json:"price_cents"`
 	Stock      int             `json:"stock"`
+	MinStock   int             `json:"min_stock"`
 	Attributes json.RawMessage `json:"attributes"`
 	IsActive   bool            `json:"is_active"`
 	CreatedAt  time.Time       `json:"created_at"`
@@ -98,6 +168,7 @@ type ProductImage struct {
 	URL       string  `json:"url"`
 	AltText   string  `json:"alt_text"`
 	SortOrder int     `json:"sort_order"`
+	IsPrimary bool    `json:"is_primary"`
 }
 
 // Order represents a customer purchase.

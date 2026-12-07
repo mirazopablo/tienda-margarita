@@ -36,6 +36,13 @@ type CreateOrderInput struct {
 	Items           []CreateOrderItemInput `json:"items"`
 }
 
+type AdminOrderFilter struct {
+	Status string
+	Query  string
+	Limit  int
+	Offset int
+}
+
 // OrderRepository handles transactional orders, receipt uploads, admin ops, and user lookup.
 type OrderRepository struct {
 	pool *pgxpool.Pool
@@ -346,6 +353,115 @@ func (r *OrderRepository) ListOrders(ctx context.Context, statusFilter string) (
 		}
 	}
 	return orders, nil
+}
+
+func (r *OrderRepository) ListOrdersPaginated(
+	ctx context.Context,
+	filter AdminOrderFilter,
+) ([]domain.Order, int, error) {
+	conditions := []string{"1=1"}
+	var args []any
+
+	status := strings.TrimSpace(filter.Status)
+	if status != "" && status != "all" {
+		args = append(args, status)
+		conditions = append(conditions, fmt.Sprintf("status = $%d", len(args)))
+	}
+	if q := strings.TrimSpace(filter.Query); q != "" {
+		args = append(args, "%"+q+"%")
+		idx := len(args)
+		conditions = append(conditions, fmt.Sprintf(`(
+			order_number ILIKE $%d
+			OR unaccent(customer_name) ILIKE unaccent($%d)
+			OR unaccent(transfer_sender_name) ILIKE unaccent($%d)
+		)`, idx, idx, idx))
+	}
+
+	whereClause := strings.Join(conditions, " AND ")
+
+	var total int
+	if err := r.pool.QueryRow(ctx, fmt.Sprintf("SELECT COUNT(*) FROM orders WHERE %s", whereClause), args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	if total == 0 {
+		return []domain.Order{}, 0, nil
+	}
+
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	orderBy := `
+		CASE status
+			WHEN 'receipt_uploaded' THEN 0
+			WHEN 'pending_transfer' THEN 1
+			WHEN 'paid' THEN 2
+			ELSE 3
+		END,
+		created_at DESC
+	`
+	if status != "" && status != "all" {
+		orderBy = "created_at DESC"
+	}
+
+	pageArgs := append(append([]any{}, args...), limit, offset)
+	query := fmt.Sprintf(`
+		SELECT id, order_number, customer_id, customer_name, customer_dni, customer_email,
+		       customer_phone, delivery_type, shipping_address, customer_notes,
+		       payment_method, status, total_cents, transfer_sender_name, receipt_url,
+		       receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
+		FROM orders
+		WHERE %s
+		ORDER BY %s
+		LIMIT $%d OFFSET $%d
+	`, whereClause, orderBy, len(args)+1, len(args)+2)
+
+	rows, err := r.pool.Query(ctx, query, pageArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	orders := make([]domain.Order, 0)
+	orderIDs := make([]string, 0)
+	for rows.Next() {
+		var o domain.Order
+		if err := rows.Scan(
+			&o.ID, &o.OrderNumber, &o.CustomerID, &o.CustomerName,
+			&o.CustomerDNI, &o.CustomerEmail, &o.CustomerPhone,
+			&o.DeliveryType, &o.ShippingAddress, &o.CustomerNotes,
+			&o.PaymentMethod, &o.Status, &o.TotalCents,
+			&o.TransferSenderName, &o.ReceiptURL, &o.ReceiptUploadedAt,
+			&o.PaidAt, &o.AdminNotes, &o.CreatedAt, &o.UpdatedAt,
+		); err != nil {
+			return nil, 0, err
+		}
+		o.Items = []domain.OrderItem{}
+		orderIDs = append(orderIDs, o.ID)
+		orders = append(orders, o)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(orderIDs) == 0 {
+		return orders, total, nil
+	}
+
+	itemsByOrder, err := r.fetchOrderItems(ctx, orderIDs)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range orders {
+		if items, ok := itemsByOrder[orders[i].ID]; ok {
+			orders[i].Items = items
+		}
+	}
+	return orders, total, nil
 }
 
 func (r *OrderRepository) UpdateOrderStatus(

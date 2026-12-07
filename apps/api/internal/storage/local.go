@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -56,6 +57,23 @@ func (s *LocalStorage) Save(_ context.Context, _ string, contentType string, r i
 	}
 
 	return "/uploads/" + filename, nil
+}
+
+// Delete removes a previously stored file under baseDir if it is a valid `/uploads/<file>` path.
+func (s *LocalStorage) Delete(_ context.Context, publicURL string) error {
+	if !strings.HasPrefix(publicURL, "/uploads/") {
+		return nil
+	}
+	filename := strings.TrimPrefix(publicURL, "/uploads/")
+	if filename == "" || filename == "." || filename == ".." || filepath.Base(filename) != filename {
+		return fmt.Errorf("invalid upload path")
+	}
+
+	targetPath := filepath.Join(s.baseDir, filename)
+	if err := os.Remove(targetPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("delete file: %w", err)
+	}
+	return nil
 }
 
 func randomHex(nBytes int) (string, error) {
