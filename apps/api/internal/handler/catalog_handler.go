@@ -5,17 +5,29 @@ import (
 	"errors"
 	"net/http"
 
+	"tiendas-multiples/api/internal/domain"
 	"tiendas-multiples/api/internal/repository"
 )
 
+// BrandingDefaults provides env-var fallbacks when store_settings fields are empty.
+type BrandingDefaults struct {
+	StorefrontURL string
+	LogoURL       string
+	Primary       string
+	Secondary     string
+	Accent        string
+	Background    string
+}
+
 // CatalogHandler serves public storefront endpoints.
 type CatalogHandler struct {
-	repo *repository.CatalogRepository
+	repo     *repository.CatalogRepository
+	defaults BrandingDefaults
 }
 
 // NewCatalogHandler creates a CatalogHandler.
-func NewCatalogHandler(repo *repository.CatalogRepository) *CatalogHandler {
-	return &CatalogHandler{repo: repo}
+func NewCatalogHandler(repo *repository.CatalogRepository, defaults BrandingDefaults) *CatalogHandler {
+	return &CatalogHandler{repo: repo, defaults: defaults}
 }
 
 func (h *CatalogHandler) GetStoreSettings(w http.ResponseWriter, r *http.Request) {
@@ -41,8 +53,38 @@ func (h *CatalogHandler) GetStoreBootstrap(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "failed to load store bootstrap")
 		return
 	}
+	bootstrap.Branding = applyBrandingDefaults(bootstrap.Branding, h.defaults)
 	w.Header().Set("Cache-Control", "no-cache")
 	writeJSON(w, http.StatusOK, bootstrap)
+}
+
+func applyBrandingDefaults(b domain.StoreBranding, d BrandingDefaults) domain.StoreBranding {
+	if b.LogoURL == "" {
+		b.LogoURL = d.LogoURL
+	}
+	if b.StorefrontURL == "" {
+		b.StorefrontURL = d.StorefrontURL
+	}
+	if b.Primary == "" {
+		b.Primary = firstNonEmpty(d.Primary, "#111827")
+	}
+	if b.Secondary == "" {
+		b.Secondary = firstNonEmpty(d.Secondary, "#4B5563")
+	}
+	if b.Accent == "" {
+		b.Accent = firstNonEmpty(d.Accent, "#2563EB")
+	}
+	if b.Background == "" {
+		b.Background = firstNonEmpty(d.Background, "#FFFFFF")
+	}
+	return b
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 func (h *CatalogHandler) ListCategories(w http.ResponseWriter, r *http.Request) {
