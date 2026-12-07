@@ -10,6 +10,7 @@ import {
   adminGetMe,
   adminListOrders,
   adminLogout,
+  adminUpdateFairMode,
   adminUpdateOrderStatus,
   adminUpdateStoreSettings,
   getStoreSettings,
@@ -94,6 +95,12 @@ export default function AdminDashboardPage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [orderError, setOrderError] = useState<string | null>(null);
+
+  const [fairModeActive, setFairModeActive] = useState(false);
+  const [fairModeMessage, setFairModeMessage] = useState("");
+  const [savingFairMode, setSavingFairMode] = useState(false);
+  const [fairModeSaved, setFairModeSaved] = useState(false);
 
   const [settings, setSettings] = useState<Omit<StoreSettings, "updated_at">>({
     store_name: "",
@@ -139,6 +146,8 @@ export default function AdminDashboardPage() {
           bank_alias: currentSettings.bank_alias,
           transfer_instructions: currentSettings.transfer_instructions,
         });
+        setFairModeActive(Boolean(currentSettings.fair_mode_active));
+        setFairModeMessage(currentSettings.fair_mode_message ?? "");
       } catch {
         if (active) {
           router.replace("/admin/login");
@@ -162,11 +171,32 @@ export default function AdminDashboardPage() {
 
   async function handleStatusAction(orderId: string, nextStatus: OrderStatus) {
     setUpdatingOrderId(orderId);
+    setOrderError(null);
     try {
       await adminUpdateOrderStatus(orderId, nextStatus);
       await loadOrders(statusFilter);
+    } catch (err) {
+      setOrderError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo actualizar el estado del pedido.",
+      );
     } finally {
       setUpdatingOrderId(null);
+    }
+  }
+
+  async function handleSaveFairMode(e: FormEvent) {
+    e.preventDefault();
+    setSavingFairMode(true);
+    setFairModeSaved(false);
+    try {
+      const updated = await adminUpdateFairMode(fairModeActive, fairModeMessage);
+      setFairModeActive(Boolean(updated.fair_mode_active));
+      setFairModeMessage(updated.fair_mode_message ?? "");
+      setFairModeSaved(true);
+    } finally {
+      setSavingFairMode(false);
     }
   }
 
@@ -270,6 +300,14 @@ export default function AdminDashboardPage() {
 
         {activeTab === "orders" && (
           <section className="mt-6 space-y-6">
+            {orderError && (
+              <div
+                role="alert"
+                className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800"
+              >
+                {orderError}
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap gap-2">
                 {FILTER_OPTIONS.map((opt) => (
@@ -385,6 +423,30 @@ export default function AdminDashboardPage() {
                       </p>
 
                       <div className="flex flex-wrap gap-2 pt-2">
+                        {order.status === "fair_pending_review" && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={updatingOrderId === order.id}
+                              onClick={() =>
+                                handleStatusAction(order.id, "pending_transfer")
+                              }
+                              className="rounded-md bg-primary px-3.5 py-2 text-xs font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
+                            >
+                              Aprobar stock (pedir transferencia)
+                            </button>
+                            <button
+                              type="button"
+                              disabled={updatingOrderId === order.id}
+                              onClick={() =>
+                                handleStatusAction(order.id, "paid")
+                              }
+                              className="rounded-md border border-border bg-background px-3.5 py-2 text-xs font-semibold hover:bg-subtle disabled:opacity-50"
+                            >
+                              Marcar pagado (en feria)
+                            </button>
+                          </>
+                        )}
                         {(order.status === "pending_transfer" ||
                           order.status === "receipt_uploaded") && (
                           <button
@@ -514,7 +576,58 @@ export default function AdminDashboardPage() {
         {activeTab === "catalog" && <AdminCatalogTab />}
 
         {activeTab === "settings" && (
-          <section className="mt-6 max-w-2xl rounded-theme border border-border bg-surface p-6">
+          <div className="mt-6 space-y-6">
+            <section className="max-w-2xl rounded-theme border border-border bg-surface p-6">
+              <h2 className="text-2xl font-bold">Modo Feria</h2>
+              <p className="mt-1 text-xs text-muted">
+                Al activarlo, los pedidos web no descuentan stock ni piden transferencia inmediata: quedan para revisar y coordinar por WhatsApp.
+              </p>
+
+              <form onSubmit={handleSaveFairMode} className="mt-4 space-y-4">
+                {fairModeSaved && (
+                  <div className="rounded-md border border-primary/30 bg-subtle px-3 py-2 text-xs text-foreground">
+                    Estado de Modo Feria actualizado.
+                  </div>
+                )}
+
+                <label className="flex items-center gap-3 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={fairModeActive}
+                    onChange={(e) => setFairModeActive(e.target.checked)}
+                    className="h-4 w-4 rounded border-border"
+                  />
+                  <span>Activar Modo Feria en la tienda web</span>
+                </label>
+
+                <div>
+                  <label
+                    htmlFor="fair-mode-message"
+                    className="block text-xs font-medium text-muted"
+                  >
+                    Mensaje informativo para el banner web (opcional)
+                  </label>
+                  <input
+                    id="fair-mode-message"
+                    type="text"
+                    value={fairModeMessage}
+                    onChange={(e) => setFairModeMessage(e.target.value)}
+                    placeholder="Ej: Hoy estamos en Feria Plaza Central hasta las 20 hs."
+                    className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingFairMode}
+                  className="rounded-theme bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-60"
+                >
+                  {savingFairMode ? "Guardando..." : "Guardar Modo Feria"}
+                </button>
+              </form>
+            </section>
+
+            <section className="max-w-2xl rounded-theme border border-border bg-surface p-6">
             <h2 className="text-2xl font-bold">
               Datos bancarios y contacto de la tienda
             </h2>
@@ -677,6 +790,7 @@ export default function AdminDashboardPage() {
               </button>
             </form>
           </section>
+          </div>
         )}
       </main>
     </div>

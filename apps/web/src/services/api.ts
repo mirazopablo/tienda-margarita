@@ -165,6 +165,19 @@ export function adminUpdateStoreSettings(
   });
 }
 
+export function adminUpdateFairMode(
+  fairModeActive: boolean,
+  fairModeMessage: string,
+): Promise<StoreSettings> {
+  return apiFetch<StoreSettings>("/api/v1/admin/store/fair-mode", {
+    method: "PATCH",
+    body: JSON.stringify({
+      fair_mode_active: fairModeActive,
+      fair_mode_message: fairModeMessage,
+    }),
+  });
+}
+
 export function adminListCategories(): Promise<Category[]> {
   return apiFetch<Category[]>("/api/v1/admin/categories", {
     cache: "no-store",
