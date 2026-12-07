@@ -562,7 +562,7 @@ export function CartDialog({
                     value={senderName}
                     onChange={(e) => setSenderName(e.target.value)}
                     placeholder="Nombre del titular de la cuenta"
-                    className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-xs focus:border-primary focus:outline-none"
+                    className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-base focus:border-primary focus:outline-none sm:text-xs"
                   />
                 </div>
                 <div>
@@ -586,7 +586,7 @@ export function CartDialog({
                 <button
                   type="submit"
                   disabled={uploadingReceipt || !receiptFile}
-                  className="w-full rounded-theme bg-secondary py-2.5 text-xs font-semibold text-secondary-foreground hover:opacity-90 disabled:opacity-50"
+                  className="w-full rounded-theme bg-primary py-3 text-sm font-semibold text-primary-foreground shadow-sm transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-subtle disabled:text-foreground/60 disabled:shadow-none"
                 >
                   {uploadingReceipt
                     ? "Subiendo comprobante..."
@@ -604,7 +604,7 @@ export function CartDialog({
               href={`https://wa.me/${whatsappNumber}?text=${whatsappMessage}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="block w-full rounded-theme bg-primary py-3 text-center text-sm font-semibold text-primary-foreground hover:bg-primary-hover"
+              className="block w-full rounded-theme border-2 border-primary/30 bg-surface py-3 text-center text-sm font-semibold text-foreground transition-colors hover:bg-subtle"
             >
               Avisar por WhatsApp
             </a>
