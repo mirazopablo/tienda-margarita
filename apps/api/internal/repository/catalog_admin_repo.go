@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
@@ -21,13 +22,20 @@ import (
 
 var slugNonAlnum = regexp.MustCompile(`[^a-z0-9]+`)
 
+var (
+	ErrDuplicateBarcode = errors.New("barcode already exists")
+	ErrDuplicateSKU     = errors.New("sku already exists")
+)
+
 type AdminCreateProductInput struct {
 	CategoryID  *string         `json:"category_id"`
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	SKU         string          `json:"sku"`
+	Barcode     *string         `json:"barcode"`
 	PriceCents  int64           `json:"price_cents"`
 	Stock       int             `json:"stock"`
+	MinStock    int             `json:"min_stock"`
 	Attributes  json.RawMessage `json:"attributes"`
 	ImageURL    string          `json:"image_url"`
 }
@@ -41,10 +49,37 @@ type AdminUpdateProductInput struct {
 
 type AdminVariantInput struct {
 	SKU        string          `json:"sku"`
+	Barcode    *string         `json:"barcode"`
 	PriceCents int64           `json:"price_cents"`
 	Stock      int             `json:"stock"`
+	MinStock   int             `json:"min_stock"`
 	Attributes json.RawMessage `json:"attributes"`
 	IsActive   bool            `json:"is_active"`
+}
+
+type AdminUpdateVariantInput struct {
+	PriceCents int64
+	Stock      int
+	IsActive   bool
+	Barcode    *string
+	HasBarcode bool
+	MinStock   *int
+}
+
+type AdminAddImageInput struct {
+	VariantID *string `json:"variant_id"`
+	URL       string  `json:"url"`
+	AltText   string  `json:"alt_text"`
+	SortOrder int     `json:"sort_order"`
+	IsPrimary bool    `json:"is_primary"`
+}
+
+type AdminUpdateImageInput struct {
+	VariantID     *string
+	UpdateVariant bool
+	AltText       *string
+	SortOrder     *int
+	IsPrimary     *bool
 }
 
 // CatalogAdminRepository handles admin CRUD for categories, products, variants, and images.
@@ -60,6 +95,7 @@ func (r *CatalogAdminRepository) ListAllCategories(ctx context.Context) ([]domai
 	rows, err := r.pool.Query(ctx, `
 		SELECT id, name, slug, parent_id, sort_order, is_active, created_at
 		FROM categories
+		WHERE deleted_at IS NULL
 		ORDER BY sort_order ASC, name ASC
 	`)
 	if err != nil {
@@ -93,8 +129,36 @@ func (r *CatalogAdminRepository) CreateCategory(ctx context.Context, name string
 	return c, err
 }
 
+func (r *CatalogAdminRepository) UpdateCategory(
+	ctx context.Context,
+	id, name string,
+	sortOrder int,
+	isActive *bool,
+) (domain.Category, error) {
+	var c domain.Category
+	err := r.pool.QueryRow(ctx, `
+		UPDATE categories
+		SET name = $1,
+		    sort_order = $2,
+		    is_active = COALESCE($3, is_active),
+		    updated_at = NOW()
+		WHERE id = $4 AND deleted_at IS NULL
+		RETURNING id, name, slug, parent_id, sort_order, is_active, created_at
+	`, strings.TrimSpace(name), sortOrder, isActive, id).Scan(
+		&c.ID, &c.Name, &c.Slug, &c.ParentID, &c.SortOrder, &c.IsActive, &c.CreatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Category{}, ErrNotFound
+	}
+	return c, err
+}
+
 func (r *CatalogAdminRepository) DeleteCategory(ctx context.Context, id string) error {
-	tag, err := r.pool.Exec(ctx, `DELETE FROM categories WHERE id = $1`, id)
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE categories
+		SET deleted_at = NOW(), is_active = FALSE, updated_at = NOW()
+		WHERE id = $1 AND deleted_at IS NULL
+	`, id)
 	if err != nil {
 		return err
 	}
@@ -108,6 +172,7 @@ func (r *CatalogAdminRepository) ListAllProducts(ctx context.Context) ([]domain.
 	rows, err := r.pool.Query(ctx, `
 		SELECT id, category_id, name, slug, description, is_active, created_at, updated_at
 		FROM products
+		WHERE deleted_at IS NULL
 		ORDER BY created_at DESC, name ASC
 	`)
 	if err != nil {
@@ -138,9 +203,9 @@ func (r *CatalogAdminRepository) ListAllProducts(ctx context.Context) ([]domain.
 	}
 
 	vRows, err := r.pool.Query(ctx, `
-		SELECT id, product_id, sku, price_cents, stock, attributes, is_active, created_at, updated_at
+		SELECT id, product_id, sku, barcode, price_cents, stock, min_stock, attributes, is_active, created_at, updated_at
 		FROM product_variants
-		WHERE product_id = ANY($1)
+		WHERE product_id = ANY($1) AND deleted_at IS NULL
 		ORDER BY price_cents ASC, sku ASC
 	`, productIDs)
 	if err != nil {
@@ -148,7 +213,10 @@ func (r *CatalogAdminRepository) ListAllProducts(ctx context.Context) ([]domain.
 	}
 	for vRows.Next() {
 		var v domain.ProductVariant
-		if err := vRows.Scan(&v.ID, &v.ProductID, &v.SKU, &v.PriceCents, &v.Stock, &v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt); err != nil {
+		if err := vRows.Scan(
+			&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.Stock, &v.MinStock,
+			&v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
+		); err != nil {
 			vRows.Close()
 			return nil, err
 		}
@@ -159,17 +227,17 @@ func (r *CatalogAdminRepository) ListAllProducts(ctx context.Context) ([]domain.
 	vRows.Close()
 
 	iRows, err := r.pool.Query(ctx, `
-		SELECT id, product_id, variant_id, url, alt_text, sort_order
+		SELECT id, product_id, variant_id, url, alt_text, sort_order, is_primary
 		FROM product_images
 		WHERE product_id = ANY($1)
-		ORDER BY sort_order ASC
+		ORDER BY is_primary DESC, sort_order ASC
 	`, productIDs)
 	if err != nil {
 		return nil, err
 	}
 	for iRows.Next() {
 		var img domain.ProductImage
-		if err := iRows.Scan(&img.ID, &img.ProductID, &img.VariantID, &img.URL, &img.AltText, &img.SortOrder); err != nil {
+		if err := iRows.Scan(&img.ID, &img.ProductID, &img.VariantID, &img.URL, &img.AltText, &img.SortOrder, &img.IsPrimary); err != nil {
 			iRows.Close()
 			return nil, err
 		}
@@ -213,33 +281,37 @@ func (r *CatalogAdminRepository) CreateProduct(ctx context.Context, input AdminC
 	if len(attrs) == 0 {
 		attrs = json.RawMessage(`{"presentacion":"Estándar"}`)
 	}
+	barcode := normalizeOptionalText(input.Barcode)
 
 	var v domain.ProductVariant
 	err = tx.QueryRow(ctx, `
-		INSERT INTO product_variants (product_id, sku, price_cents, stock, attributes, is_active)
-		VALUES ($1, $2, $3, $4, $5, TRUE)
-		RETURNING id, product_id, sku, price_cents, stock, attributes, is_active, created_at, updated_at
-	`, p.ID, sku, input.PriceCents, input.Stock, attrs).Scan(
-		&v.ID, &v.ProductID, &v.SKU, &v.PriceCents, &v.Stock, &v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
+		INSERT INTO product_variants (product_id, sku, barcode, price_cents, stock, min_stock, attributes, is_active)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+		RETURNING id, product_id, sku, barcode, price_cents, stock, min_stock, attributes, is_active, created_at, updated_at
+	`, p.ID, sku, barcode, input.PriceCents, input.Stock, input.MinStock, attrs).Scan(
+		&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.Stock, &v.MinStock,
+		&v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
 	)
 	if err != nil {
-		return domain.Product{}, err
+		return domain.Product{}, mapVariantConstraintError(err)
 	}
 	p.Variants = []domain.ProductVariant{v}
 
 	if imgURL := strings.TrimSpace(input.ImageURL); imgURL != "" {
 		var img domain.ProductImage
 		err = tx.QueryRow(ctx, `
-			INSERT INTO product_images (product_id, url, alt_text, sort_order)
-			VALUES ($1, $2, $3, 0)
-			RETURNING id, product_id, variant_id, url, alt_text, sort_order
+			INSERT INTO product_images (product_id, url, alt_text, sort_order, is_primary)
+			VALUES ($1, $2, $3, 0, TRUE)
+			RETURNING id, product_id, variant_id, url, alt_text, sort_order, is_primary
 		`, p.ID, imgURL, cleanName).Scan(
-			&img.ID, &img.ProductID, &img.VariantID, &img.URL, &img.AltText, &img.SortOrder,
+			&img.ID, &img.ProductID, &img.VariantID, &img.URL, &img.AltText, &img.SortOrder, &img.IsPrimary,
 		)
 		if err != nil {
 			return domain.Product{}, err
 		}
 		p.Images = []domain.ProductImage{img}
+	} else {
+		p.Images = []domain.ProductImage{}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -257,7 +329,7 @@ func (r *CatalogAdminRepository) UpdateProduct(ctx context.Context, productID st
 		    description = $3,
 		    is_active = $4,
 		    updated_at = NOW()
-		WHERE id = $5
+		WHERE id = $5 AND deleted_at IS NULL
 		RETURNING id, category_id, name, slug, description, is_active, created_at, updated_at
 	`, input.CategoryID, strings.TrimSpace(input.Name), strings.TrimSpace(input.Description), input.IsActive, productID).Scan(
 		&p.ID, &p.CategoryID, &p.Name, &p.Slug, &p.Description, &p.IsActive, &p.CreatedAt, &p.UpdatedAt,
@@ -269,14 +341,33 @@ func (r *CatalogAdminRepository) UpdateProduct(ctx context.Context, productID st
 }
 
 func (r *CatalogAdminRepository) DeleteProduct(ctx context.Context, productID string) error {
-	tag, err := r.pool.Exec(ctx, `DELETE FROM products WHERE id = $1`, productID)
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tag, err := tx.Exec(ctx, `
+		UPDATE products
+		SET deleted_at = NOW(), is_active = FALSE, updated_at = NOW()
+		WHERE id = $1 AND deleted_at IS NULL
+	`, productID)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE product_variants
+		SET deleted_at = NOW(), is_active = FALSE, updated_at = NOW()
+		WHERE product_id = $1 AND deleted_at IS NULL
+	`, productID); err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
 }
 
 func (r *CatalogAdminRepository) AddVariant(ctx context.Context, productID string, input AdminVariantInput) (domain.ProductVariant, error) {
@@ -288,47 +379,262 @@ func (r *CatalogAdminRepository) AddVariant(ctx context.Context, productID strin
 	if len(attrs) == 0 {
 		attrs = json.RawMessage(`{"presentacion":"Variante"}`)
 	}
+	barcode := normalizeOptionalText(input.Barcode)
 
 	var v domain.ProductVariant
 	err := r.pool.QueryRow(ctx, `
-		INSERT INTO product_variants (product_id, sku, price_cents, stock, attributes, is_active)
-		VALUES ($1, $2, $3, $4, $5, TRUE)
-		RETURNING id, product_id, sku, price_cents, stock, attributes, is_active, created_at, updated_at
-	`, productID, sku, input.PriceCents, input.Stock, attrs).Scan(
-		&v.ID, &v.ProductID, &v.SKU, &v.PriceCents, &v.Stock, &v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
+		INSERT INTO product_variants (product_id, sku, barcode, price_cents, stock, min_stock, attributes, is_active)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+		RETURNING id, product_id, sku, barcode, price_cents, stock, min_stock, attributes, is_active, created_at, updated_at
+	`, productID, sku, barcode, input.PriceCents, input.Stock, input.MinStock, attrs).Scan(
+		&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.Stock, &v.MinStock,
+		&v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
 	)
-	return v, err
+	if err != nil {
+		return domain.ProductVariant{}, mapVariantConstraintError(err)
+	}
+	return v, nil
 }
 
-func (r *CatalogAdminRepository) UpdateVariant(ctx context.Context, variantID string, priceCents int64, stock int, isActive bool) (domain.ProductVariant, error) {
+func (r *CatalogAdminRepository) UpdateVariant(ctx context.Context, variantID string, input AdminUpdateVariantInput) (domain.ProductVariant, error) {
 	var v domain.ProductVariant
 	err := r.pool.QueryRow(ctx, `
 		UPDATE product_variants
 		SET price_cents = $1,
 		    stock = $2,
 		    is_active = $3,
+		    barcode = CASE WHEN $4 THEN $5 ELSE barcode END,
+		    min_stock = COALESCE($6, min_stock),
 		    updated_at = NOW()
-		WHERE id = $4
-		RETURNING id, product_id, sku, price_cents, stock, attributes, is_active, created_at, updated_at
-	`, priceCents, stock, isActive, variantID).Scan(
-		&v.ID, &v.ProductID, &v.SKU, &v.PriceCents, &v.Stock, &v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
+		WHERE id = $7 AND deleted_at IS NULL
+		RETURNING id, product_id, sku, barcode, price_cents, stock, min_stock, attributes, is_active, created_at, updated_at
+	`, input.PriceCents, input.Stock, input.IsActive, input.HasBarcode, normalizeOptionalText(input.Barcode), input.MinStock, variantID).Scan(
+		&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.Stock, &v.MinStock,
+		&v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ProductVariant{}, ErrNotFound
 	}
-	return v, err
+	if err != nil {
+		return domain.ProductVariant{}, mapVariantConstraintError(err)
+	}
+	return v, nil
 }
 
-func (r *CatalogAdminRepository) AddProductImage(ctx context.Context, productID, url, altText string) (domain.ProductImage, error) {
+func (r *CatalogAdminRepository) DeleteVariant(ctx context.Context, variantID string) error {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE product_variants
+		SET deleted_at = NOW(), is_active = FALSE, updated_at = NOW()
+		WHERE id = $1 AND deleted_at IS NULL
+	`, variantID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *CatalogAdminRepository) AddProductImages(
+	ctx context.Context,
+	productID string,
+	inputs []AdminAddImageInput,
+) ([]domain.ProductImage, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var exists bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM products WHERE id = $1 AND deleted_at IS NULL)
+	`, productID).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, ErrNotFound
+	}
+
+	var hasPrimary bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM product_images WHERE product_id = $1 AND is_primary = TRUE)
+	`, productID).Scan(&hasPrimary); err != nil {
+		return nil, err
+	}
+
+	// Ensure at most one incoming image is marked primary; if none and product has no primary, promote the first.
+	primaryIdx := -1
+	for i := range inputs {
+		if inputs[i].IsPrimary {
+			primaryIdx = i
+		}
+	}
+	if primaryIdx == -1 && !hasPrimary && len(inputs) > 0 {
+		primaryIdx = 0
+	}
+
+	if primaryIdx != -1 && hasPrimary {
+		if _, err := tx.Exec(ctx, `
+			UPDATE product_images
+			SET is_primary = FALSE
+			WHERE product_id = $1 AND is_primary = TRUE
+		`, productID); err != nil {
+			return nil, err
+		}
+	}
+
+	created := make([]domain.ProductImage, 0, len(inputs))
+	for i, item := range inputs {
+		isPrimary := i == primaryIdx
+		var img domain.ProductImage
+		err := tx.QueryRow(ctx, `
+			INSERT INTO product_images (product_id, variant_id, url, alt_text, sort_order, is_primary)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			RETURNING id, product_id, variant_id, url, alt_text, sort_order, is_primary
+		`, productID, normalizeOptionalText(item.VariantID), strings.TrimSpace(item.URL), strings.TrimSpace(item.AltText), item.SortOrder, isPrimary).Scan(
+			&img.ID, &img.ProductID, &img.VariantID, &img.URL, &img.AltText, &img.SortOrder, &img.IsPrimary,
+		)
+		if err != nil {
+			return nil, err
+		}
+		created = append(created, img)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+func (r *CatalogAdminRepository) UpdateProductImage(
+	ctx context.Context,
+	productID, imageID string,
+	input AdminUpdateImageInput,
+) (domain.ProductImage, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return domain.ProductImage{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if input.IsPrimary != nil && *input.IsPrimary {
+		if _, err := tx.Exec(ctx, `
+			UPDATE product_images
+			SET is_primary = FALSE
+			WHERE product_id = $1 AND id <> $2 AND is_primary = TRUE
+		`, productID, imageID); err != nil {
+			return domain.ProductImage{}, err
+		}
+	}
+
+	var altText *string
+	if input.AltText != nil {
+		trimmed := strings.TrimSpace(*input.AltText)
+		altText = &trimmed
+	}
+
 	var img domain.ProductImage
-	err := r.pool.QueryRow(ctx, `
-		INSERT INTO product_images (product_id, url, alt_text, sort_order)
-		VALUES ($1, $2, $3, 0)
-		RETURNING id, product_id, variant_id, url, alt_text, sort_order
-	`, productID, url, strings.TrimSpace(altText)).Scan(
-		&img.ID, &img.ProductID, &img.VariantID, &img.URL, &img.AltText, &img.SortOrder,
+	err = tx.QueryRow(ctx, `
+		UPDATE product_images
+		SET variant_id = CASE WHEN $1 THEN $2 ELSE variant_id END,
+		    alt_text = COALESCE($3, alt_text),
+		    sort_order = COALESCE($4, sort_order),
+		    is_primary = COALESCE($5, is_primary)
+		WHERE id = $6 AND product_id = $7
+		RETURNING id, product_id, variant_id, url, alt_text, sort_order, is_primary
+	`, input.UpdateVariant, normalizeOptionalText(input.VariantID), altText, input.SortOrder, input.IsPrimary, imageID, productID).Scan(
+		&img.ID, &img.ProductID, &img.VariantID, &img.URL, &img.AltText, &img.SortOrder, &img.IsPrimary,
 	)
-	return img, err
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ProductImage{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.ProductImage{}, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return domain.ProductImage{}, err
+	}
+	return img, nil
+}
+
+func (r *CatalogAdminRepository) DeleteProductImage(
+	ctx context.Context,
+	productID, imageID string,
+) (deletedURL string, shouldDeleteFile bool, err error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var wasPrimary bool
+	err = tx.QueryRow(ctx, `
+		DELETE FROM product_images
+		WHERE id = $1 AND product_id = $2
+		RETURNING url, is_primary
+	`, imageID, productID).Scan(&deletedURL, &wasPrimary)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, ErrNotFound
+	}
+	if err != nil {
+		return "", false, err
+	}
+
+	if wasPrimary {
+		if _, err := tx.Exec(ctx, `
+			UPDATE product_images
+			SET is_primary = TRUE
+			WHERE id = (
+				SELECT id
+				FROM product_images
+				WHERE product_id = $1
+				ORDER BY sort_order ASC, id ASC
+				LIMIT 1
+			)
+		`, productID); err != nil {
+			return "", false, err
+		}
+	}
+
+	var refCount int
+	if err := tx.QueryRow(ctx, `
+		SELECT COUNT(*) FROM product_images WHERE url = $1
+	`, deletedURL).Scan(&refCount); err != nil {
+		return "", false, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return "", false, err
+	}
+
+	return deletedURL, refCount == 0, nil
+}
+
+func normalizeOptionalText(val *string) *string {
+	if val == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*val)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
+}
+
+func mapVariantConstraintError(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		if strings.Contains(pgErr.ConstraintName, "barcode") {
+			return ErrDuplicateBarcode
+		}
+		if strings.Contains(pgErr.ConstraintName, "sku") {
+			return ErrDuplicateSKU
+		}
+	}
+	return err
 }
 
 func slugifyText(input string) string {
@@ -344,4 +650,3 @@ func slugifyText(input string) string {
 	}
 	return slug
 }
-

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -47,11 +48,79 @@ func (r *CatalogRepository) GetStoreSettings(ctx context.Context) (domain.StoreS
 	return s, err
 }
 
+func (r *CatalogRepository) GetStoreBootstrap(ctx context.Context) (domain.StoreBootstrap, error) {
+	var (
+		storeName           string
+		logoURL             string
+		storefrontURL       string
+		brandingRaw         []byte
+		modulesRaw          []byte
+		catalogSchemaRaw    []byte
+		notificationChannel string
+		timezone            string
+	)
+	err := r.pool.QueryRow(ctx, `
+		SELECT store_name, logo_url, storefront_url, branding, modules, catalog_schema, notification_channel, timezone
+		FROM store_settings
+		WHERE id = 1
+	`).Scan(
+		&storeName,
+		&logoURL,
+		&storefrontURL,
+		&brandingRaw,
+		&modulesRaw,
+		&catalogSchemaRaw,
+		&notificationChannel,
+		&timezone,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.StoreBootstrap{}, ErrNotFound
+	}
+	if err != nil {
+		return domain.StoreBootstrap{}, err
+	}
+
+	var branding domain.StoreBranding
+	if len(brandingRaw) > 0 {
+		if err := json.Unmarshal(brandingRaw, &branding); err != nil {
+			return domain.StoreBootstrap{}, err
+		}
+	}
+	branding.StoreName = storeName
+	branding.LogoURL = logoURL
+	branding.StorefrontURL = storefrontURL
+
+	var modules domain.StoreModules
+	if len(modulesRaw) > 0 {
+		if err := json.Unmarshal(modulesRaw, &modules); err != nil {
+			return domain.StoreBootstrap{}, err
+		}
+	}
+
+	var schema domain.CatalogSchema
+	if len(catalogSchemaRaw) > 0 {
+		if err := json.Unmarshal(catalogSchemaRaw, &schema); err != nil {
+			return domain.StoreBootstrap{}, err
+		}
+	}
+	if schema.Attributes == nil {
+		schema.Attributes = []domain.CatalogAttributeSchema{}
+	}
+
+	return domain.StoreBootstrap{
+		Branding:            branding,
+		Modules:             modules,
+		CatalogSchema:       schema,
+		NotificationChannel: notificationChannel,
+		Timezone:            timezone,
+	}, nil
+}
+
 func (r *CatalogRepository) ListCategories(ctx context.Context) ([]domain.Category, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT id, name, slug, parent_id, sort_order, is_active, created_at
 		FROM categories
-		WHERE is_active = TRUE
+		WHERE is_active = TRUE AND deleted_at IS NULL
 		ORDER BY sort_order ASC, name ASC
 	`)
 	if err != nil {
@@ -73,7 +142,7 @@ func (r *CatalogRepository) ListCategories(ctx context.Context) ([]domain.Catego
 func (r *CatalogRepository) ListProducts(ctx context.Context, categoryID string, searchQuery string) ([]domain.Product, error) {
 	var args []any
 	var conditions []string
-	conditions = append(conditions, "is_active = TRUE")
+	conditions = append(conditions, "is_active = TRUE", "deleted_at IS NULL")
 
 	if categoryID != "" {
 		args = append(args, categoryID)
@@ -134,7 +203,7 @@ func (r *CatalogRepository) GetProductBySlug(ctx context.Context, slug string) (
 	err := r.pool.QueryRow(ctx, `
 		SELECT id, category_id, name, slug, description, is_active, created_at, updated_at
 		FROM products
-		WHERE slug = $1 AND is_active = TRUE
+		WHERE slug = $1 AND is_active = TRUE AND deleted_at IS NULL
 	`, slug).Scan(&p.ID, &p.CategoryID, &p.Name, &p.Slug, &p.Description, &p.IsActive, &p.CreatedAt, &p.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Product{}, ErrNotFound
@@ -165,9 +234,9 @@ func (r *CatalogRepository) attachVariants(
 	indexByID map[string]int,
 ) error {
 	rows, err := r.pool.Query(ctx, `
-		SELECT id, product_id, sku, price_cents, stock, attributes, is_active, created_at, updated_at
+		SELECT id, product_id, sku, barcode, price_cents, stock, min_stock, attributes, is_active, created_at, updated_at
 		FROM product_variants
-		WHERE product_id = ANY($1) AND is_active = TRUE
+		WHERE product_id = ANY($1) AND is_active = TRUE AND deleted_at IS NULL
 		ORDER BY price_cents ASC, sku ASC
 	`, productIDs)
 	if err != nil {
@@ -177,7 +246,10 @@ func (r *CatalogRepository) attachVariants(
 
 	for rows.Next() {
 		var v domain.ProductVariant
-		if err := rows.Scan(&v.ID, &v.ProductID, &v.SKU, &v.PriceCents, &v.Stock, &v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt); err != nil {
+		if err := rows.Scan(
+			&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.Stock, &v.MinStock,
+			&v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
+		); err != nil {
 			return err
 		}
 		if idx, ok := indexByID[v.ProductID]; ok {
@@ -194,10 +266,10 @@ func (r *CatalogRepository) attachImages(
 	indexByID map[string]int,
 ) error {
 	rows, err := r.pool.Query(ctx, `
-		SELECT id, product_id, variant_id, url, alt_text, sort_order
+		SELECT id, product_id, variant_id, url, alt_text, sort_order, is_primary
 		FROM product_images
 		WHERE product_id = ANY($1)
-		ORDER BY sort_order ASC
+		ORDER BY is_primary DESC, sort_order ASC
 	`, productIDs)
 	if err != nil {
 		return err
@@ -206,7 +278,7 @@ func (r *CatalogRepository) attachImages(
 
 	for rows.Next() {
 		var img domain.ProductImage
-		if err := rows.Scan(&img.ID, &img.ProductID, &img.VariantID, &img.URL, &img.AltText, &img.SortOrder); err != nil {
+		if err := rows.Scan(&img.ID, &img.ProductID, &img.VariantID, &img.URL, &img.AltText, &img.SortOrder, &img.IsPrimary); err != nil {
 			return err
 		}
 		if idx, ok := indexByID[img.ProductID]; ok {
