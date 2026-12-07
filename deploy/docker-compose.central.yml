@@ -1,5 +1,6 @@
 # Plantilla de despliegue en VPS para el servicio central del ecosistema móvil (cmd/central)
-# Copiar junto a un .env mínimo y una carpeta ./central-data/ con tenants.json, app-version.json, ota/ y apk/.
+# Usa el mismo Host + PathPrefix + StripPrefix que las tiendas (sin necesidad de subdominio nuevo en Cloudflare).
+# Copiar en /home/pablo/tiendas/central/docker-compose.yml junto a su .env y carpeta ./central-data/.
 
 services:
   mobile-central:
@@ -9,10 +10,12 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
+    env_file:
+      - .env
     environment:
       - CENTRAL_PORT=8081
       - CENTRAL_DATA_DIR=/app/central-data
-      - PUBLIC_BASE_URL=${CENTRAL_PUBLIC_BASE_URL}
+      - PUBLIC_BASE_URL=https://${API_HOST}${CENTRAL_PREFIX}
       - CORS_ORIGIN=${CORS_ORIGIN:-*}
     volumes:
       - ./central-data:/app/central-data
@@ -28,15 +31,17 @@ services:
       - "traefik.enable=true"
       - "traefik.docker.network=mired2"
 
-      # Ej: Host(`central.midominio.com.ar`)
-      - "traefik.http.routers.mobile-central.rule=Host(`${CENTRAL_HOST}`)"
+      # Ej: Host(`api.midominio.com.ar`) && PathPrefix(`/central`)
+      - "traefik.http.routers.mobile-central.rule=Host(`${API_HOST}`) && PathPrefix(`${CENTRAL_PREFIX}`)"
       - "traefik.http.routers.mobile-central.entrypoints=web"
       - "traefik.http.routers.mobile-central.priority=100"
-      - "traefik.http.services.mobile-central.loadbalancer.server.port=8081"
 
+      - "traefik.http.middlewares.mobile-central-strip.stripprefix.prefixes=${CENTRAL_PREFIX}"
+      - "traefik.http.routers.mobile-central.middlewares=mobile-central-strip"
+
+      - "traefik.http.services.mobile-central.loadbalancer.server.port=8081"
       - "com.centurylinklabs.watchtower.enable=true"
 
 networks:
   mired2:
     external: true
-
