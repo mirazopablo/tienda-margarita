@@ -93,6 +93,7 @@ func main() {
 
 	// Public catalog & store endpoints
 	mux.HandleFunc("GET /api/v1/store/settings", catalogHandler.GetStoreSettings)
+	mux.HandleFunc("GET /api/v1/store/bootstrap", catalogHandler.GetStoreBootstrap)
 	mux.HandleFunc("GET /api/v1/categories", catalogHandler.ListCategories)
 	mux.HandleFunc("GET /api/v1/products", catalogHandler.ListProducts)
 	mux.HandleFunc("GET /api/v1/products/{slug}", catalogHandler.GetProductBySlug)
@@ -118,6 +119,8 @@ func main() {
 	adminMux.HandleFunc("PATCH /api/v1/admin/users/{id}/status", auth.RequireAdminOnly(adminHandler.UpdateUserStatus))
 	adminMux.HandleFunc("GET /api/v1/admin/categories", catalogAdminHandler.ListCategories)
 	adminMux.HandleFunc("POST /api/v1/admin/categories", catalogAdminHandler.CreateCategory)
+	adminMux.HandleFunc("PUT /api/v1/admin/categories/{id}", catalogAdminHandler.UpdateCategory)
+	adminMux.HandleFunc("PATCH /api/v1/admin/categories/{id}", catalogAdminHandler.UpdateCategory)
 	adminMux.HandleFunc("DELETE /api/v1/admin/categories/{id}", auth.RequireAdminOnly(catalogAdminHandler.DeleteCategory))
 	adminMux.HandleFunc("GET /api/v1/admin/products", catalogAdminHandler.ListProducts)
 	adminMux.HandleFunc("POST /api/v1/admin/products", catalogAdminHandler.CreateProduct)
@@ -125,8 +128,11 @@ func main() {
 	adminMux.HandleFunc("DELETE /api/v1/admin/products/{id}", auth.RequireAdminOnly(catalogAdminHandler.DeleteProduct))
 	adminMux.HandleFunc("POST /api/v1/admin/products/{id}/variants", catalogAdminHandler.AddVariant)
 	adminMux.HandleFunc("PATCH /api/v1/admin/variants/{id}", catalogAdminHandler.UpdateVariant)
+	adminMux.HandleFunc("DELETE /api/v1/admin/variants/{id}", auth.RequireAdminOnly(catalogAdminHandler.DeleteVariant))
 	adminMux.HandleFunc("POST /api/v1/admin/uploads", catalogAdminHandler.UploadImage)
 	adminMux.HandleFunc("POST /api/v1/admin/products/{id}/images", catalogAdminHandler.AttachProductImage)
+	adminMux.HandleFunc("PATCH /api/v1/admin/products/{id}/images/{imageId}", catalogAdminHandler.UpdateProductImage)
+	adminMux.HandleFunc("DELETE /api/v1/admin/products/{id}/images/{imageId}", catalogAdminHandler.DeleteProductImage)
 	mux.Handle("/api/v1/admin/", auth.RequireBackoffice(cfg.JWTSecret, adminMux))
 
 	fileServer := http.FileServer(http.Dir(cfg.UploadDir))
