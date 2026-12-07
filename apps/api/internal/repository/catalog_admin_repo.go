@@ -82,6 +82,22 @@ type AdminUpdateImageInput struct {
 	IsPrimary     *bool
 }
 
+type VariantLookupResult struct {
+	Product         domain.Product        `json:"product"`
+	Variant         domain.ProductVariant `json:"variant"`
+	PrimaryImageURL string                `json:"primary_image_url"`
+}
+
+type AdminProductFilter struct {
+	Query        string
+	CategoryID   string
+	IsActive     *bool
+	LowStock     *bool
+	UpdatedSince *time.Time
+	Limit        int
+	Offset       int
+}
+
 // CatalogAdminRepository handles admin CRUD for categories, products, variants, and images.
 type CatalogAdminRepository struct {
 	pool *pgxpool.Pool
@@ -248,6 +264,160 @@ func (r *CatalogAdminRepository) ListAllProducts(ctx context.Context) ([]domain.
 	iRows.Close()
 
 	return products, nil
+}
+
+func (r *CatalogAdminRepository) ListProductsPaginated(
+	ctx context.Context,
+	filter AdminProductFilter,
+) ([]domain.Product, int, error) {
+	conditions := []string{"p.deleted_at IS NULL"}
+	var args []any
+
+	if q := strings.TrimSpace(filter.Query); q != "" {
+		args = append(args, "%"+q+"%")
+		idx := len(args)
+		conditions = append(conditions, fmt.Sprintf(`(
+			unaccent(p.name) ILIKE unaccent($%d)
+			OR EXISTS (
+				SELECT 1 FROM product_variants pv
+				WHERE pv.product_id = p.id
+				  AND pv.deleted_at IS NULL
+				  AND (pv.sku ILIKE $%d OR COALESCE(pv.barcode, '') ILIKE $%d)
+			)
+		)`, idx, idx, idx))
+	}
+	if catID := strings.TrimSpace(filter.CategoryID); catID != "" {
+		args = append(args, catID)
+		conditions = append(conditions, fmt.Sprintf("p.category_id = $%d", len(args)))
+	}
+	if filter.IsActive != nil {
+		args = append(args, *filter.IsActive)
+		conditions = append(conditions, fmt.Sprintf("p.is_active = $%d", len(args)))
+	}
+	if filter.LowStock != nil && *filter.LowStock {
+		conditions = append(conditions, `EXISTS (
+			SELECT 1 FROM product_variants pv
+			WHERE pv.product_id = p.id
+			  AND pv.deleted_at IS NULL
+			  AND pv.is_active = TRUE
+			  AND pv.stock <= pv.min_stock
+		)`)
+	}
+	if filter.UpdatedSince != nil {
+		args = append(args, *filter.UpdatedSince)
+		idx := len(args)
+		conditions = append(conditions, fmt.Sprintf(`(
+			p.updated_at >= $%d
+			OR EXISTS (
+				SELECT 1 FROM product_variants pv
+				WHERE pv.product_id = p.id AND pv.updated_at >= $%d
+			)
+		)`, idx, idx))
+	}
+
+	whereClause := strings.Join(conditions, " AND ")
+
+	var total int
+	countQuery := fmt.Sprintf("SELECT COUNT(*) FROM products p WHERE %s", whereClause)
+	if err := r.pool.QueryRow(ctx, countQuery, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	if total == 0 {
+		return []domain.Product{}, 0, nil
+	}
+
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	pageArgs := append(append([]any{}, args...), limit, offset)
+	listQuery := fmt.Sprintf(`
+		SELECT p.id, p.category_id, p.name, p.slug, p.description, p.is_active, p.created_at, p.updated_at
+		FROM products p
+		WHERE %s
+		ORDER BY p.created_at DESC, p.name ASC
+		LIMIT $%d OFFSET $%d
+	`, whereClause, len(args)+1, len(args)+2)
+
+	rows, err := r.pool.Query(ctx, listQuery, pageArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	products := make([]domain.Product, 0)
+	productIDs := make([]string, 0)
+	indexByID := make(map[string]int)
+
+	for rows.Next() {
+		var p domain.Product
+		if err := rows.Scan(&p.ID, &p.CategoryID, &p.Name, &p.Slug, &p.Description, &p.IsActive, &p.CreatedAt, &p.UpdatedAt); err != nil {
+			return nil, 0, err
+		}
+		p.Variants = []domain.ProductVariant{}
+		p.Images = []domain.ProductImage{}
+		indexByID[p.ID] = len(products)
+		productIDs = append(productIDs, p.ID)
+		products = append(products, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(productIDs) == 0 {
+		return products, total, nil
+	}
+
+	vRows, err := r.pool.Query(ctx, `
+		SELECT id, product_id, sku, barcode, price_cents, stock, min_stock, attributes, is_active, created_at, updated_at
+		FROM product_variants
+		WHERE product_id = ANY($1) AND deleted_at IS NULL
+		ORDER BY price_cents ASC, sku ASC
+	`, productIDs)
+	if err != nil {
+		return nil, 0, err
+	}
+	for vRows.Next() {
+		var v domain.ProductVariant
+		if err := vRows.Scan(
+			&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.Stock, &v.MinStock,
+			&v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
+		); err != nil {
+			vRows.Close()
+			return nil, 0, err
+		}
+		if idx, ok := indexByID[v.ProductID]; ok {
+			products[idx].Variants = append(products[idx].Variants, v)
+		}
+	}
+	vRows.Close()
+
+	iRows, err := r.pool.Query(ctx, `
+		SELECT id, product_id, variant_id, url, alt_text, sort_order, is_primary
+		FROM product_images
+		WHERE product_id = ANY($1)
+		ORDER BY is_primary DESC, sort_order ASC
+	`, productIDs)
+	if err != nil {
+		return nil, 0, err
+	}
+	for iRows.Next() {
+		var img domain.ProductImage
+		if err := iRows.Scan(&img.ID, &img.ProductID, &img.VariantID, &img.URL, &img.AltText, &img.SortOrder, &img.IsPrimary); err != nil {
+			iRows.Close()
+			return nil, 0, err
+		}
+		if idx, ok := indexByID[img.ProductID]; ok {
+			products[idx].Images = append(products[idx].Images, img)
+		}
+	}
+	iRows.Close()
+
+	return products, total, nil
 }
 
 func (r *CatalogAdminRepository) CreateProduct(ctx context.Context, input AdminCreateProductInput) (domain.Product, error) {
@@ -611,6 +781,52 @@ func (r *CatalogAdminRepository) DeleteProductImage(
 	}
 
 	return deletedURL, refCount == 0, nil
+}
+
+func (r *CatalogAdminRepository) FindVariantByCode(ctx context.Context, code string) (VariantLookupResult, error) {
+	cleanCode := strings.TrimSpace(code)
+	if cleanCode == "" {
+		return VariantLookupResult{}, ErrNotFound
+	}
+
+	var res VariantLookupResult
+	var primaryImg *string
+	err := r.pool.QueryRow(ctx, `
+		SELECT
+			p.id, p.category_id, p.name, p.slug, p.description, p.is_active, p.created_at, p.updated_at,
+			pv.id, pv.product_id, pv.sku, pv.barcode, pv.price_cents, pv.stock, pv.min_stock, pv.attributes, pv.is_active, pv.created_at, pv.updated_at,
+			img.url
+		FROM product_variants pv
+		JOIN products p ON p.id = pv.product_id
+		LEFT JOIN LATERAL (
+			SELECT pi.url
+			FROM product_images pi
+			WHERE pi.product_id = p.id
+			ORDER BY (pi.variant_id = pv.id) DESC, pi.is_primary DESC, pi.sort_order ASC
+			LIMIT 1
+		) img ON TRUE
+		WHERE (pv.barcode = $1 OR LOWER(pv.sku) = LOWER($1))
+		  AND pv.deleted_at IS NULL
+		  AND p.deleted_at IS NULL
+		LIMIT 1
+	`, cleanCode).Scan(
+		&res.Product.ID, &res.Product.CategoryID, &res.Product.Name, &res.Product.Slug,
+		&res.Product.Description, &res.Product.IsActive, &res.Product.CreatedAt, &res.Product.UpdatedAt,
+		&res.Variant.ID, &res.Variant.ProductID, &res.Variant.SKU, &res.Variant.Barcode,
+		&res.Variant.PriceCents, &res.Variant.Stock, &res.Variant.MinStock, &res.Variant.Attributes,
+		&res.Variant.IsActive, &res.Variant.CreatedAt, &res.Variant.UpdatedAt,
+		&primaryImg,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return VariantLookupResult{}, ErrNotFound
+	}
+	if err != nil {
+		return VariantLookupResult{}, err
+	}
+	if primaryImg != nil {
+		res.PrimaryImageURL = *primaryImg
+	}
+	return res, nil
 }
 
 func normalizeOptionalText(val *string) *string {

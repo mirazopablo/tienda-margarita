@@ -150,7 +150,7 @@ func (r *CatalogRepository) ListProducts(ctx context.Context, categoryID string,
 	}
 	if q := strings.TrimSpace(searchQuery); q != "" {
 		args = append(args, "%"+q+"%")
-		conditions = append(conditions, fmt.Sprintf("(name ILIKE $%d OR description ILIKE $%d)", len(args), len(args)))
+		conditions = append(conditions, fmt.Sprintf("(unaccent(name) ILIKE unaccent($%d) OR unaccent(description) ILIKE unaccent($%d))", len(args), len(args)))
 	}
 
 	query := fmt.Sprintf(`
