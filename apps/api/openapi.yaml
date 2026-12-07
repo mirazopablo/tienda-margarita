@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Tiendas Múltiples — Mobile & Storefront API
-  version: 1.0.0
+  version: 1.1.0
   description: >
-    Contrato REST definitivo del bloque P0 para el ecosistema móvil (`api-pipi`) y el storefront/backoffice (`tiendas-multiples`).
+    Contrato REST definitivo (Bloques P0 + P1) para el ecosistema móvil (`api-pipi`) y el storefront/backoffice (`tiendas-multiples`).
     Todos los montos monetarios se expresan en centavos (`int64`).
 servers:
   - url: https://api.example.com/{store_slug}
@@ -431,6 +431,140 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PaginatedOrders"
+
+  /api/v1/admin/orders/express:
+    post:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Registrar venta presencial u offline idempotente (POS / Modo Feria)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idempotency_key, payment_method, items]
+              properties:
+                idempotency_key: { type: string, format: uuid }
+                occurred_at: { type: string, format: date-time }
+                payment_method: { type: string, enum: [cash, transfer, mp, card] }
+                channel: { type: string, enum: [pos, fair_offline, dm], default: pos }
+                notes: { type: string }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [variant_id, quantity]
+                    properties:
+                      variant_id: { type: string, format: uuid }
+                      quantity: { type: integer, minimum: 1 }
+                      unit_price_cents: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: Orden ya existente (idempotencia)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "201":
+          description: Venta registrada en estado paid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "400": { $ref: "#/components/responses/Error400" }
+
+  /api/v1/admin/dashboard/today:
+    get:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Resumen diario de ventas, comprobantes pendientes y alertas de stock
+      responses:
+        "200":
+          description: Métricas del día según zona horaria de la tienda
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TodayDashboard" }
+
+  /api/v1/admin/store/fair-mode:
+    patch:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Activar o desactivar Modo Feria operativo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fair_mode_active]
+              properties:
+                fair_mode_active: { type: boolean }
+                fair_mode_message: { type: string }
+      responses:
+        "200":
+          description: Configuración de feria actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StoreSettings" }
+
+  /api/v1/admin/devices/push-token:
+    post:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Registrar o actualizar token FCM del dispositivo móvil
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, platform]
+              properties:
+                token: { type: string }
+                platform: { type: string, enum: [android, ios] }
+      responses:
+        "201":
+          description: Token registrado
+    delete:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Eliminar token FCM del dispositivo (usar en logout)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        "204":
+          description: Token eliminado
+
+  /api/v1/admin/pricing/bulk:
+    post:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Actualización masiva de precios con preview opcional (solo admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [percent_delta]
+              properties:
+                category_id: { type: string, format: uuid, nullable: true }
+                percent_delta: { type: number, minimum: -90, maximum: 500 }
+                rounding_step_cents: { type: integer, format: int64, minimum: 0 }
+                preview: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Resultado del preview o de la actualización aplicada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BulkPricingResult" }
+        "403": { $ref: "#/components/responses/Error403" }
 
   /api/v1/admin/orders/{id}/status:
     patch:
@@ -1106,10 +1240,43 @@ components:
         delivery_type: { type: string, enum: [pickup, shipping] }
         status: { type: string }
         total_cents: { type: integer, format: int64 }
+        stock_conflict: { type: boolean }
+        stock_deducted: { type: boolean }
+        channel: { type: string, enum: [web, pos, fair_offline, dm] }
+        occurred_at: { type: string, format: date-time }
         transfer_sender_name: { type: string }
         receipt_url: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    TodayDashboard:
+      type: object
+      required: [timezone, today_sales_cents, today_orders_count, pending_receipts_count, fair_pending_review_count, out_of_stock_variants_count, low_stock_variants_count]
+      properties:
+        timezone: { type: string }
+        today_sales_cents: { type: integer, format: int64 }
+        today_orders_count: { type: integer }
+        pending_receipts_count: { type: integer }
+        fair_pending_review_count: { type: integer }
+        out_of_stock_variants_count: { type: integer }
+        low_stock_variants_count: { type: integer }
+
+    BulkPricingResult:
+      type: object
+      required: [preview, affected_variants_count, sample]
+      properties:
+        preview: { type: boolean }
+        affected_variants_count: { type: integer }
+        sample:
+          type: array
+          items:
+            type: object
+            properties:
+              variant_id: { type: string, format: uuid }
+              product_name: { type: string }
+              sku: { type: string }
+              old_price_cents: { type: integer, format: int64 }
+              new_price_cents: { type: integer, format: int64 }
 
     PaginatedProducts:
       type: object
@@ -1122,6 +1289,10 @@ components:
         page: { type: integer }
         limit: { type: integer }
         has_more: { type: boolean }
+        deleted_ids:
+          type: array
+          items: { type: string, format: uuid }
+        server_time: { type: string, format: date-time }
 
     PaginatedOrders:
       type: object
@@ -1134,4 +1305,8 @@ components:
         page: { type: integer }
         limit: { type: integer }
         has_more: { type: boolean }
+        deleted_ids:
+          type: array
+          items: { type: string, format: uuid }
+        server_time: { type: string, format: date-time }
 
