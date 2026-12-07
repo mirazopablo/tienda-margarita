@@ -5,6 +5,8 @@ import type {
   Order,
   OrderStatus,
   Product,
+  StoreBootstrap,
+  StoreBranding,
   StoreSettings,
 } from "@/types/store";
 
@@ -79,6 +81,12 @@ export function getProducts(): Promise<Product[]> {
 
 export function getStoreSettings(): Promise<StoreSettings> {
   return apiFetch<StoreSettings>("/api/v1/store/settings", {
+    cache: "no-store",
+  });
+}
+
+export function getStoreBootstrap(): Promise<StoreBootstrap> {
+  return apiFetch<StoreBootstrap>("/api/v1/store/bootstrap", {
     cache: "no-store",
   });
 }
@@ -175,6 +183,15 @@ export function adminUpdateFairMode(
       fair_mode_active: fairModeActive,
       fair_mode_message: fairModeMessage,
     }),
+  });
+}
+
+export function adminUpdateStoreBranding(
+  branding: StoreBranding,
+): Promise<StoreBootstrap> {
+  return apiFetch<StoreBootstrap>("/api/v1/admin/store/branding", {
+    method: "PUT",
+    body: JSON.stringify(branding),
   });
 }
 
