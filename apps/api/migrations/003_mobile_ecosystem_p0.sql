@@ -84,3 +84,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_images_one_primary_per_product
     ON product_images (product_id)
     WHERE is_primary = TRUE;
 
+-- 7. Ensure refresh_tokens inherits the same table owner as existing store tables
+DO $$
+DECLARE
+    target_owner TEXT;
+BEGIN
+    SELECT tableowner INTO target_owner
+    FROM pg_tables
+    WHERE schemaname = 'public' AND tablename = 'users';
+
+    IF target_owner IS NOT NULL AND target_owner <> current_user THEN
+        EXECUTE format('ALTER TABLE public.refresh_tokens OWNER TO %I', target_owner);
+    END IF;
+END $$;
+
