@@ -125,9 +125,24 @@ export function adminGetMe(): Promise<AdminUser> {
   return apiFetch<AdminUser>("/api/v1/admin/auth/me", { cache: "no-store" });
 }
 
-export function adminListOrders(status = "all"): Promise<Order[]> {
-  const qs = status && status !== "all" ? `?status=${encodeURIComponent(status)}` : "";
-  return apiFetch<Order[]>(`/api/v1/admin/orders${qs}`, { cache: "no-store" });
+interface PaginatedResponse<T> {
+  items: T[];
+  total: number;
+  page: number;
+  limit: number;
+  has_more: boolean;
+}
+
+export async function adminListOrders(status = "all"): Promise<Order[]> {
+  const params = new URLSearchParams({ limit: "100" });
+  if (status && status !== "all") {
+    params.set("status", status);
+  }
+  const res = await apiFetch<PaginatedResponse<Order>>(
+    `/api/v1/admin/orders?${params.toString()}`,
+    { cache: "no-store" },
+  );
+  return res.items;
 }
 
 export function adminUpdateOrderStatus(
@@ -147,6 +162,19 @@ export function adminUpdateStoreSettings(
   return apiFetch<StoreSettings>("/api/v1/admin/store/settings", {
     method: "PUT",
     body: JSON.stringify(settings),
+  });
+}
+
+export function adminUpdateFairMode(
+  fairModeActive: boolean,
+  fairModeMessage: string,
+): Promise<StoreSettings> {
+  return apiFetch<StoreSettings>("/api/v1/admin/store/fair-mode", {
+    method: "PATCH",
+    body: JSON.stringify({
+      fair_mode_active: fairModeActive,
+      fair_mode_message: fairModeMessage,
+    }),
   });
 }
 
@@ -172,8 +200,12 @@ export function adminDeleteCategory(id: string): Promise<void> {
   });
 }
 
-export function adminListProducts(): Promise<Product[]> {
-  return apiFetch<Product[]>("/api/v1/admin/products", { cache: "no-store" });
+export async function adminListProducts(): Promise<Product[]> {
+  const res = await apiFetch<PaginatedResponse<Product>>(
+    "/api/v1/admin/products?limit=100",
+    { cache: "no-store" },
+  );
+  return res.items;
 }
 
 export interface AdminCreateProductPayload {
