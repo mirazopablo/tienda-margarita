@@ -280,13 +280,20 @@ func (h *AdminHandler) UpdateUserStatus(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *AdminHandler) ListOrders(w http.ResponseWriter, r *http.Request) {
-	status := r.URL.Query().Get("status")
-	orders, err := h.repo.ListOrders(r.Context(), status)
+	page, limit, offset := ParsePagination(r)
+	q := r.URL.Query()
+
+	orders, total, err := h.repo.ListOrdersPaginated(r.Context(), repository.AdminOrderFilter{
+		Status: q.Get("status"),
+		Query:  q.Get("q"),
+		Limit:  limit,
+		Offset: offset,
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load orders")
 		return
 	}
-	writeJSON(w, http.StatusOK, orders)
+	writeJSON(w, http.StatusOK, NewPaginatedResponse(orders, total, page, limit))
 }
 
 type updateOrderStatusRequest struct {

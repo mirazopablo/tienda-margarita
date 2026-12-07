@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"tiendas-multiples/api/internal/repository"
 	"tiendas-multiples/api/internal/storage"
@@ -98,12 +100,49 @@ func (h *CatalogAdminHandler) DeleteCategory(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *CatalogAdminHandler) ListProducts(w http.ResponseWriter, r *http.Request) {
-	products, err := h.repo.ListAllProducts(r.Context())
+	page, limit, offset := ParsePagination(r)
+	q := r.URL.Query()
+
+	filter := repository.AdminProductFilter{
+		Query:      q.Get("q"),
+		CategoryID: q.Get("category_id"),
+		Limit:      limit,
+		Offset:     offset,
+	}
+
+	if rawActive := strings.TrimSpace(q.Get("is_active")); rawActive != "" {
+		parsed, err := strconv.ParseBool(rawActive)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid is_active boolean")
+			return
+		}
+		filter.IsActive = &parsed
+	}
+
+	if rawLowStock := strings.TrimSpace(q.Get("low_stock")); rawLowStock != "" {
+		parsed, err := strconv.ParseBool(rawLowStock)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid low_stock boolean")
+			return
+		}
+		filter.LowStock = &parsed
+	}
+
+	if rawSince := strings.TrimSpace(q.Get("updated_since")); rawSince != "" {
+		parsed, err := time.Parse(time.RFC3339, rawSince)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "updated_since must be RFC3339 timestamp")
+			return
+		}
+		filter.UpdatedSince = &parsed
+	}
+
+	products, total, err := h.repo.ListProductsPaginated(r.Context(), filter)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load products")
 		return
 	}
-	writeJSON(w, http.StatusOK, products)
+	writeJSON(w, http.StatusOK, NewPaginatedResponse(products, total, page, limit))
 }
 
 func (h *CatalogAdminHandler) CreateProduct(w http.ResponseWriter, r *http.Request) {
@@ -260,6 +299,20 @@ func (h *CatalogAdminHandler) DeleteVariant(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *CatalogAdminHandler) GetVariantByCode(w http.ResponseWriter, r *http.Request) {
+	code := r.PathValue("code")
+	res, err := h.repo.FindVariantByCode(r.Context(), code)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "variant not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to lookup variant")
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (h *CatalogAdminHandler) UploadImage(w http.ResponseWriter, r *http.Request) {
