@@ -1,0 +1,1312 @@
+openapi: 3.1.0
+info:
+  title: Tiendas Múltiples — Mobile & Storefront API
+  version: 1.1.0
+  description: >
+    Contrato REST definitivo (Bloques P0 + P1) para el ecosistema móvil (`api-pipi`) y el storefront/backoffice (`tiendas-multiples`).
+    Todos los montos monetarios se expresan en centavos (`int64`).
+servers:
+  - url: https://api.example.com/{store_slug}
+    description: Instancia dedicada por tienda (`cmd/server`)
+    variables:
+      store_slug:
+        default: tienda-ejemplo
+  - url: https://central.example.com
+    description: Servicio central global del ecosistema móvil (`cmd/central`)
+
+tags:
+  - name: Central
+    description: Endpoints globales compartidos por el APK único (resolución de tienda, OTA y APK).
+  - name: Storefront
+    description: Endpoints públicos de tienda, bootstrap y catálogo.
+  - name: Checkout
+    description: Creación de órdenes y subida de comprobantes.
+  - name: Auth
+    description: Autenticación backoffice con refresh token rotativo y RBAC (admin / staff).
+  - name: Users
+    description: Gestión de usuarios admin/staff (solo admin).
+  - name: AdminOrders
+    description: Gestión administrativa de órdenes y configuración de tienda.
+  - name: AdminCatalog
+    description: ABM de categorías, productos, variantes, escáner por código y multimedia.
+
+paths:
+  /api/v1/mobile/resolve-store:
+    post:
+      tags: [Central]
+      summary: Resolver instancia de tienda por código o email (Servicio Central)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                store_code: { type: string, example: margarita }
+                email: { type: string, format: email }
+      responses:
+        "200":
+          description: Tienda encontrada
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [store_slug, store_name, api_base_url]
+                properties:
+                  store_slug: { type: string }
+                  store_name: { type: string }
+                  api_base_url: { type: string, format: uri }
+        "400": { $ref: "#/components/responses/Error400" }
+        "404": { $ref: "#/components/responses/Error404" }
+
+  /ota/manifest:
+    get:
+      tags: [Central]
+      summary: Manifiesto OTA Expo Updates Protocol v1 (Servicio Central)
+      parameters:
+        - in: header
+          name: expo-platform
+          schema: { type: string, enum: [android, ios], default: android }
+        - in: header
+          name: expo-runtime-version
+          required: true
+          schema: { type: string, example: "1.0.0" }
+        - in: header
+          name: expo-channel-name
+          schema: { type: string, default: production }
+        - in: header
+          name: expo-current-update-id
+          schema: { type: string }
+      responses:
+        "200":
+          description: Nuevo update disponible
+        "204":
+          description: Sin actualizaciones pendientes
+        "400": { $ref: "#/components/responses/Error400" }
+
+  /app/version:
+    get:
+      tags: [Central]
+      summary: Versión nativa APK disponible (Servicio Central)
+      responses:
+        "200":
+          description: Metadata de versión APK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppVersionInfo"
+        "404": { $ref: "#/components/responses/Error404" }
+
+  /health:
+    get:
+      tags: [Storefront]
+      summary: Healthcheck del servidor
+      responses:
+        "200":
+          description: Servicio saludable
+
+  /api/v1/store/settings:
+    get:
+      tags: [Storefront]
+      summary: Configuración pública bancaria y de WhatsApp
+      responses:
+        "200":
+          description: Configuración de la tienda
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreSettings"
+
+  /api/v1/store/bootstrap:
+    get:
+      tags: [Storefront]
+      summary: Bootstrap modular, branding y esquema de atributos
+      responses:
+        "200":
+          description: Payload de arranque de la app móvil
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StoreBootstrap"
+
+  /api/v1/categories:
+    get:
+      tags: [Storefront]
+      summary: Listar categorías activas
+      responses:
+        "200":
+          description: Lista de categorías
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Category" }
+
+  /api/v1/products:
+    get:
+      tags: [Storefront]
+      summary: Listar productos activos con búsqueda tolerante a acentos
+      parameters:
+        - in: query
+          name: category
+          schema: { type: string, format: uuid }
+        - in: query
+          name: q
+          schema: { type: string }
+      responses:
+        "200":
+          description: Lista de productos activos
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Product" }
+
+  /api/v1/products/{slug}:
+    get:
+      tags: [Storefront]
+      summary: Obtener producto público por slug
+      parameters:
+        - in: path
+          name: slug
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Detalle del producto
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "404": { $ref: "#/components/responses/Error404" }
+
+  /api/v1/orders:
+    post:
+      tags: [Checkout]
+      summary: Crear orden web y descontar stock atómicamente
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer_name, customer_phone, delivery_type, items]
+              properties:
+                customer_name: { type: string }
+                customer_dni: { type: string }
+                customer_email: { type: string }
+                customer_phone: { type: string }
+                delivery_type: { type: string, enum: [pickup, shipping] }
+                shipping_address: { type: string }
+                customer_notes: { type: string }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [variant_id, quantity]
+                    properties:
+                      variant_id: { type: string, format: uuid }
+                      quantity: { type: integer, minimum: 1 }
+      responses:
+        "201":
+          description: Orden creada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "400": { $ref: "#/components/responses/Error400" }
+        "409": { $ref: "#/components/responses/Error409" }
+
+  /api/v1/orders/{orderNumber}:
+    get:
+      tags: [Checkout]
+      summary: Consultar orden pública por número
+      parameters:
+        - in: path
+          name: orderNumber
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Orden encontrada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "404": { $ref: "#/components/responses/Error404" }
+
+  /api/v1/orders/{orderNumber}/receipt:
+    post:
+      tags: [Checkout]
+      summary: Subir comprobante de transferencia
+      parameters:
+        - in: path
+          name: orderNumber
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                transfer_sender_name: { type: string }
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Comprobante adjuntado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "400": { $ref: "#/components/responses/Error400" }
+        "404": { $ref: "#/components/responses/Error404" }
+
+  /api/v1/admin/auth/login:
+    post:
+      tags: [Auth]
+      summary: Iniciar sesión backoffice (admin o staff)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+                device_info: { type: string }
+      responses:
+        "200":
+          description: Sesión iniciada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthSessionResponse" }
+        "401": { $ref: "#/components/responses/Error401" }
+
+  /api/v1/admin/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotar refresh token y emitir nuevo access token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: Par de tokens renovado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthSessionResponse" }
+        "401": { $ref: "#/components/responses/Error401" }
+
+  /api/v1/admin/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Cerrar sesión y revocar refresh token
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "204":
+          description: Sesión cerrada
+
+  /api/v1/admin/auth/me:
+    get:
+      tags: [Auth]
+      security: [{ BearerAuth: [] }]
+      summary: Obtener perfil de sesión actual
+      responses:
+        "200":
+          description: Perfil del usuario autenticado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, email, name, role]
+                properties:
+                  id: { type: string, format: uuid }
+                  email: { type: string, format: email }
+                  name: { type: string }
+                  role: { type: string, enum: [admin, staff] }
+        "401": { $ref: "#/components/responses/Error401" }
+
+  /api/v1/admin/users:
+    get:
+      tags: [Users]
+      security: [{ BearerAuth: [] }]
+      summary: Listar usuarios backoffice (solo admin)
+      responses:
+        "200":
+          description: Lista de usuarios
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/User" }
+        "403": { $ref: "#/components/responses/Error403" }
+    post:
+      tags: [Users]
+      security: [{ BearerAuth: [] }]
+      summary: Crear usuario admin o staff (solo admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                name: { type: string }
+                password: { type: string, minLength: 8 }
+                role: { type: string, enum: [admin, staff], default: staff }
+      responses:
+        "201":
+          description: Usuario creado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "403": { $ref: "#/components/responses/Error403" }
+        "409": { $ref: "#/components/responses/Error409" }
+
+  /api/v1/admin/users/{id}/status:
+    patch:
+      tags: [Users]
+      security: [{ BearerAuth: [] }]
+      summary: Activar o desactivar usuario backoffice (solo admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [is_active]
+              properties:
+                is_active: { type: boolean }
+      responses:
+        "200":
+          description: Usuario actualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "403": { $ref: "#/components/responses/Error403" }
+        "404": { $ref: "#/components/responses/Error404" }
+
+  /api/v1/admin/orders:
+    get:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Listar órdenes paginadas con búsqueda y filtro por estado
+      parameters:
+        - in: query
+          name: page
+          schema: { type: integer, default: 1, minimum: 1 }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+        - in: query
+          name: status
+          schema: { type: string }
+        - in: query
+          name: q
+          schema: { type: string }
+      responses:
+        "200":
+          description: Página de órdenes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedOrders"
+
+  /api/v1/admin/orders/express:
+    post:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Registrar venta presencial u offline idempotente (POS / Modo Feria)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [idempotency_key, payment_method, items]
+              properties:
+                idempotency_key: { type: string, format: uuid }
+                occurred_at: { type: string, format: date-time }
+                payment_method: { type: string, enum: [cash, transfer, mp, card] }
+                channel: { type: string, enum: [pos, fair_offline, dm], default: pos }
+                notes: { type: string }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [variant_id, quantity]
+                    properties:
+                      variant_id: { type: string, format: uuid }
+                      quantity: { type: integer, minimum: 1 }
+                      unit_price_cents: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: Orden ya existente (idempotencia)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "201":
+          description: Venta registrada en estado paid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "400": { $ref: "#/components/responses/Error400" }
+
+  /api/v1/admin/dashboard/today:
+    get:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Resumen diario de ventas, comprobantes pendientes y alertas de stock
+      responses:
+        "200":
+          description: Métricas del día según zona horaria de la tienda
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TodayDashboard" }
+
+  /api/v1/admin/store/fair-mode:
+    patch:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Activar o desactivar Modo Feria operativo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fair_mode_active]
+              properties:
+                fair_mode_active: { type: boolean }
+                fair_mode_message: { type: string }
+      responses:
+        "200":
+          description: Configuración de feria actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StoreSettings" }
+
+  /api/v1/admin/devices/push-token:
+    post:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Registrar o actualizar token FCM del dispositivo móvil
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, platform]
+              properties:
+                token: { type: string }
+                platform: { type: string, enum: [android, ios] }
+      responses:
+        "201":
+          description: Token registrado
+    delete:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Eliminar token FCM del dispositivo (usar en logout)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        "204":
+          description: Token eliminado
+
+  /api/v1/admin/pricing/bulk:
+    post:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Actualización masiva de precios con preview opcional (solo admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [percent_delta]
+              properties:
+                category_id: { type: string, format: uuid, nullable: true }
+                percent_delta: { type: number, minimum: -90, maximum: 500 }
+                rounding_step_cents: { type: integer, format: int64, minimum: 0 }
+                preview: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Resultado del preview o de la actualización aplicada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BulkPricingResult" }
+        "403": { $ref: "#/components/responses/Error403" }
+
+  /api/v1/admin/orders/{id}/status:
+    patch:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Cambiar estado de orden (repone stock atómicamente al cancelar)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [pending_transfer, receipt_uploaded, paid, preparing, shipped, ready_for_pickup, cancelled]
+                admin_notes: { type: string }
+      responses:
+        "200":
+          description: Orden actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Order" }
+        "404": { $ref: "#/components/responses/Error404" }
+        "409": { $ref: "#/components/responses/Error409" }
+
+  /api/v1/admin/store/settings:
+    put:
+      tags: [AdminOrders]
+      security: [{ BearerAuth: [] }]
+      summary: Actualizar datos bancarios y WhatsApp (solo admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StoreSettings" }
+      responses:
+        "200":
+          description: Configuración actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StoreSettings" }
+        "403": { $ref: "#/components/responses/Error403" }
+
+  /api/v1/admin/categories:
+    get:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Listar todas las categorías no eliminadas
+      responses:
+        "200":
+          description: Lista de categorías
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Category" }
+    post:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Crear categoría
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                sort_order: { type: integer, default: 0 }
+      responses:
+        "201":
+          description: Categoría creada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Category" }
+
+  /api/v1/admin/categories/{id}:
+    put:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Editar categoría
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                sort_order: { type: integer }
+                is_active: { type: boolean }
+      responses:
+        "200":
+          description: Categoría actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Category" }
+        "404": { $ref: "#/components/responses/Error404" }
+    patch:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Editar categoría (alias PATCH)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                sort_order: { type: integer }
+                is_active: { type: boolean }
+      responses:
+        "200":
+          description: Categoría actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Category" }
+        "404": { $ref: "#/components/responses/Error404" }
+    delete:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Eliminar categoría (soft-delete, solo admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "204":
+          description: Categoría eliminada
+        "403": { $ref: "#/components/responses/Error403" }
+        "404": { $ref: "#/components/responses/Error404" }
+
+  /api/v1/admin/products:
+    get:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Listar productos paginados con filtros y búsqueda unaccent
+      parameters:
+        - in: query
+          name: page
+          schema: { type: integer, default: 1, minimum: 1 }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+        - in: query
+          name: q
+          schema: { type: string }
+        - in: query
+          name: category_id
+          schema: { type: string, format: uuid }
+        - in: query
+          name: is_active
+          schema: { type: boolean }
+        - in: query
+          name: low_stock
+          schema: { type: boolean }
+        - in: query
+          name: updated_since
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: Página de productos
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaginatedProducts"
+    post:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Crear producto con su variante inicial
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, price_cents, stock]
+              properties:
+                category_id: { type: string, format: uuid, nullable: true }
+                name: { type: string }
+                description: { type: string }
+                sku: { type: string }
+                barcode: { type: string, nullable: true }
+                price_cents: { type: integer, format: int64, minimum: 0 }
+                stock: { type: integer, minimum: 0 }
+                min_stock: { type: integer, minimum: 0, default: 0 }
+                attributes: { type: object, additionalProperties: true }
+                image_url: { type: string }
+      responses:
+        "201":
+          description: Producto creado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "409": { $ref: "#/components/responses/Error409" }
+
+  /api/v1/admin/products/{id}:
+    put:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Editar producto
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, is_active]
+              properties:
+                category_id: { type: string, format: uuid, nullable: true }
+                name: { type: string }
+                description: { type: string }
+                is_active: { type: boolean }
+      responses:
+        "200":
+          description: Producto actualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Product" }
+        "404": { $ref: "#/components/responses/Error404" }
+    delete:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Eliminar producto y sus variantes (soft-delete, solo admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "204":
+          description: Producto eliminado
+        "403": { $ref: "#/components/responses/Error403" }
+        "404": { $ref: "#/components/responses/Error404" }
+
+  /api/v1/admin/products/{id}/variants:
+    post:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Agregar variante a producto
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [price_cents, stock]
+              properties:
+                sku: { type: string }
+                barcode: { type: string, nullable: true }
+                price_cents: { type: integer, format: int64, minimum: 0 }
+                stock: { type: integer, minimum: 0 }
+                min_stock: { type: integer, minimum: 0, default: 0 }
+                attributes: { type: object, additionalProperties: true }
+                is_active: { type: boolean, default: true }
+      responses:
+        "201":
+          description: Variante creada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProductVariant" }
+        "409": { $ref: "#/components/responses/Error409" }
+
+  /api/v1/admin/variants/by-code/{code}:
+    get:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Buscar variante por barcode o SKU (Escáner Dual)
+      parameters:
+        - in: path
+          name: code
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Producto y variante encontrados
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VariantLookupResult"
+        "404": { $ref: "#/components/responses/Error404" }
+
+  /api/v1/admin/variants/{id}:
+    patch:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Edición rápida de variante (precio, stock, estado, barcode, min_stock)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [price_cents, stock, is_active]
+              properties:
+                price_cents: { type: integer, format: int64, minimum: 0 }
+                stock: { type: integer, minimum: 0 }
+                is_active: { type: boolean }
+                barcode: { type: string, nullable: true }
+                min_stock: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Variante actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProductVariant" }
+        "404": { $ref: "#/components/responses/Error404" }
+        "409": { $ref: "#/components/responses/Error409" }
+    delete:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Eliminar variante (soft-delete, solo admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "204":
+          description: Variante eliminada
+        "403": { $ref: "#/components/responses/Error403" }
+        "404": { $ref: "#/components/responses/Error404" }
+
+  /api/v1/admin/uploads:
+    post:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Subir imagen (JPEG, PNG, WebP, máx 10 MB)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: Archivo guardado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: { type: string }
+
+  /api/v1/admin/products/{id}/images:
+    post:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Adjuntar una imagen o lote de imágenes a un producto
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url: { type: string }
+                alt_text: { type: string }
+                sort_order: { type: integer, default: 0 }
+                is_primary: { type: boolean, default: false }
+                variant_id: { type: string, format: uuid, nullable: true }
+                images:
+                  type: array
+                  items:
+                    type: object
+                    required: [url]
+                    properties:
+                      url: { type: string }
+                      alt_text: { type: string }
+                      sort_order: { type: integer }
+                      is_primary: { type: boolean }
+                      variant_id: { type: string, format: uuid, nullable: true }
+      responses:
+        "201":
+          description: Imagen o lote creado
+        "404": { $ref: "#/components/responses/Error404" }
+
+  /api/v1/admin/products/{id}/images/{imageId}:
+    patch:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Reordenar, cambiar portada o vincular imagen a variante
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: imageId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                variant_id: { type: string, format: uuid, nullable: true }
+                alt_text: { type: string }
+                sort_order: { type: integer }
+                is_primary: { type: boolean }
+      responses:
+        "200":
+          description: Imagen actualizada
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProductImage" }
+        "404": { $ref: "#/components/responses/Error404" }
+    delete:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Eliminar imagen y limpiar archivo físico si queda huérfano
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: imageId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "204":
+          description: Imagen eliminada
+        "404": { $ref: "#/components/responses/Error404" }
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  responses:
+    Error400:
+      description: Petición inválida
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Error401:
+      description: No autenticado o token expirado
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Error403:
+      description: Permisos insuficientes (rol admin requerido)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Error404:
+      description: Recurso no encontrado
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Error409:
+      description: Conflicto (stock insuficiente, transición inválida o clave única duplicada)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+
+    AppVersionInfo:
+      type: object
+      required: [latest_version_code, latest_version_name, min_required_version_code, force_update, apk_url, sha256, release_notes]
+      properties:
+        latest_version_code: { type: integer }
+        latest_version_name: { type: string }
+        min_required_version_code: { type: integer }
+        force_update: { type: boolean }
+        apk_url: { type: string, format: uri }
+        sha256: { type: string }
+        release_notes: { type: string }
+
+    User:
+      type: object
+      required: [id, email, name, role, is_active, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        role: { type: string, enum: [admin, staff, client] }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    AuthSessionResponse:
+      type: object
+      required: [access_token, refresh_token, expires_in, user]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        expires_in: { type: integer, format: int64 }
+        token: { type: string, description: Alias temporal para compatibilidad web }
+        user: { $ref: "#/components/schemas/User" }
+
+    StoreSettings:
+      type: object
+      properties:
+        store_name: { type: string }
+        whatsapp_number: { type: string }
+        bank_name: { type: string }
+        bank_account_holder: { type: string }
+        bank_cbu_cvu: { type: string }
+        bank_alias: { type: string }
+        transfer_instructions: { type: string }
+        updated_at: { type: string, format: date-time }
+
+    StoreBootstrap:
+      type: object
+      required: [branding, modules, catalog_schema, notification_channel, timezone]
+      properties:
+        branding:
+          type: object
+          properties:
+            store_name: { type: string }
+            logo_url: { type: string }
+            storefront_url: { type: string }
+            primary: { type: string }
+            secondary: { type: string }
+            accent: { type: string }
+            background: { type: string }
+        modules:
+          type: object
+          properties:
+            orders: { type: boolean }
+            catalog: { type: boolean }
+            multi_images: { type: boolean }
+            barcode_scanner: { type: boolean }
+            whatsapp_notify: { type: boolean }
+            offline_fair_mode: { type: boolean }
+            pos_express: { type: boolean }
+            bulk_pricing: { type: boolean }
+            qr_labels: { type: boolean }
+            push_notifications: { type: boolean }
+        catalog_schema:
+          type: object
+          properties:
+            business_type: { type: string }
+            attributes:
+              type: array
+              items:
+                type: object
+                properties:
+                  key: { type: string }
+                  label: { type: string }
+                  type: { type: string }
+                  required: { type: boolean }
+        notification_channel: { type: string, enum: [telegram, push, both] }
+        timezone: { type: string, example: America/Argentina/Buenos_Aires }
+
+    Category:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+        parent_id: { type: string, format: uuid, nullable: true }
+        sort_order: { type: integer }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    ProductVariant:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        sku: { type: string }
+        barcode: { type: string, nullable: true }
+        price_cents: { type: integer, format: int64 }
+        stock: { type: integer }
+        min_stock: { type: integer }
+        attributes: { type: object, additionalProperties: true }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ProductImage:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        variant_id: { type: string, format: uuid, nullable: true }
+        url: { type: string }
+        alt_text: { type: string }
+        sort_order: { type: integer }
+        is_primary: { type: boolean }
+
+    Product:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        category_id: { type: string, format: uuid, nullable: true }
+        name: { type: string }
+        slug: { type: string }
+        description: { type: string }
+        is_active: { type: boolean }
+        variants:
+          type: array
+          items: { $ref: "#/components/schemas/ProductVariant" }
+        images:
+          type: array
+          items: { $ref: "#/components/schemas/ProductImage" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    VariantLookupResult:
+      type: object
+      required: [product, variant, primary_image_url]
+      properties:
+        product: { $ref: "#/components/schemas/Product" }
+        variant: { $ref: "#/components/schemas/ProductVariant" }
+        primary_image_url: { type: string }
+
+    Order:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        order_number: { type: string }
+        customer_name: { type: string }
+        customer_phone: { type: string }
+        delivery_type: { type: string, enum: [pickup, shipping] }
+        status: { type: string }
+        total_cents: { type: integer, format: int64 }
+        stock_conflict: { type: boolean }
+        stock_deducted: { type: boolean }
+        channel: { type: string, enum: [web, pos, fair_offline, dm] }
+        occurred_at: { type: string, format: date-time }
+        transfer_sender_name: { type: string }
+        receipt_url: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    TodayDashboard:
+      type: object
+      required: [timezone, today_sales_cents, today_orders_count, pending_receipts_count, fair_pending_review_count, out_of_stock_variants_count, low_stock_variants_count]
+      properties:
+        timezone: { type: string }
+        today_sales_cents: { type: integer, format: int64 }
+        today_orders_count: { type: integer }
+        pending_receipts_count: { type: integer }
+        fair_pending_review_count: { type: integer }
+        out_of_stock_variants_count: { type: integer }
+        low_stock_variants_count: { type: integer }
+
+    BulkPricingResult:
+      type: object
+      required: [preview, affected_variants_count, sample]
+      properties:
+        preview: { type: boolean }
+        affected_variants_count: { type: integer }
+        sample:
+          type: array
+          items:
+            type: object
+            properties:
+              variant_id: { type: string, format: uuid }
+              product_name: { type: string }
+              sku: { type: string }
+              old_price_cents: { type: integer, format: int64 }
+              new_price_cents: { type: integer, format: int64 }
+
+    PaginatedProducts:
+      type: object
+      required: [items, total, page, limit, has_more]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Product" }
+        total: { type: integer }
+        page: { type: integer }
+        limit: { type: integer }
+        has_more: { type: boolean }
+        deleted_ids:
+          type: array
+          items: { type: string, format: uuid }
+        server_time: { type: string, format: date-time }
+
+    PaginatedOrders:
+      type: object
+      required: [items, total, page, limit, has_more]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Order" }
+        total: { type: integer }
+        page: { type: integer }
+        limit: { type: integer }
+        has_more: { type: boolean }
+        deleted_ids:
+          type: array
+          items: { type: string, format: uuid }
+        server_time: { type: string, format: date-time }
+

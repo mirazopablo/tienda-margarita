@@ -51,19 +51,34 @@ func main() {
 		log.Fatalf("storage init error: %v", err)
 	}
 
-	notifier := notify.NewTelegramNotifier(cfg.TelegramBotToken, cfg.TelegramChatID)
-	if notifier.Enabled() {
-		log.Println("Telegram bot notifications enabled")
-	}
-
 	catalogRepo := repository.NewCatalogRepository(pool)
 	catalogAdminRepo := repository.NewCatalogAdminRepository(pool)
 	orderRepo := repository.NewOrderRepository(pool)
+	authRepo := repository.NewAuthRepository(pool)
+	pushRepo := repository.NewPushTokenRepository(pool)
+
+	tgNotifier := notify.NewTelegramNotifier(cfg.TelegramBotToken, cfg.TelegramChatID)
+	if tgNotifier.Enabled() {
+		log.Println("Telegram bot notifications enabled")
+	}
+	fcmNotifier := notify.NewFCMNotifier(cfg.FCMProjectID, cfg.FCMClientEmail, cfg.FCMPrivateKey, pushRepo)
+	if fcmNotifier.Enabled() {
+		log.Println("FCM push notifications enabled")
+	}
+	dispatcher := notify.NewChannelDispatcher(tgNotifier, fcmNotifier, catalogRepo.GetNotificationChannel)
 
 	catalogHandler := handler.NewCatalogHandler(catalogRepo)
 	catalogAdminHandler := handler.NewCatalogAdminHandler(catalogAdminRepo, store)
-	orderHandler := handler.NewOrderHandler(orderRepo, store, notifier)
-	adminHandler := handler.NewAdminHandler(orderRepo, cfg.JWTSecret, cfg.CookieSecure)
+	orderHandler := handler.NewOrderHandler(orderRepo, store, dispatcher)
+	adminHandler := handler.NewAdminHandler(
+		orderRepo,
+		authRepo,
+		pushRepo,
+		cfg.JWTSecret,
+		cfg.CookieSecure,
+		cfg.AccessTokenTTL,
+		cfg.RefreshTokenTTL,
+	)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -85,6 +100,7 @@ func main() {
 
 	// Public catalog & store endpoints
 	mux.HandleFunc("GET /api/v1/store/settings", catalogHandler.GetStoreSettings)
+	mux.HandleFunc("GET /api/v1/store/bootstrap", catalogHandler.GetStoreBootstrap)
 	mux.HandleFunc("GET /api/v1/categories", catalogHandler.ListCategories)
 	mux.HandleFunc("GET /api/v1/products", catalogHandler.ListProducts)
 	mux.HandleFunc("GET /api/v1/products/{slug}", catalogHandler.GetProductBySlug)
@@ -94,28 +110,44 @@ func main() {
 	mux.HandleFunc("GET /api/v1/orders/{orderNumber}", orderHandler.GetPublicOrder)
 	mux.HandleFunc("POST /api/v1/orders/{orderNumber}/receipt", orderHandler.UploadReceipt)
 
-	// Admin auth (public login/logout)
+	// Admin auth (public login/refresh/logout)
 	mux.HandleFunc("POST /api/v1/admin/auth/login", adminHandler.Login)
+	mux.HandleFunc("POST /api/v1/admin/auth/refresh", adminHandler.Refresh)
 	mux.HandleFunc("POST /api/v1/admin/auth/logout", adminHandler.Logout)
 
-	// Admin protected routes
+	// Admin/Staff protected routes
 	adminMux := http.NewServeMux()
 	adminMux.HandleFunc("GET /api/v1/admin/auth/me", adminHandler.Me)
 	adminMux.HandleFunc("GET /api/v1/admin/orders", adminHandler.ListOrders)
+	adminMux.HandleFunc("POST /api/v1/admin/orders/express", adminHandler.CreateExpressOrder)
 	adminMux.HandleFunc("PATCH /api/v1/admin/orders/{id}/status", adminHandler.UpdateOrderStatus)
-	adminMux.HandleFunc("PUT /api/v1/admin/store/settings", adminHandler.UpdateStoreSettings)
+	adminMux.HandleFunc("GET /api/v1/admin/dashboard/today", adminHandler.GetTodayDashboard)
+	adminMux.HandleFunc("PUT /api/v1/admin/store/settings", auth.RequireAdminOnly(adminHandler.UpdateStoreSettings))
+	adminMux.HandleFunc("PATCH /api/v1/admin/store/fair-mode", adminHandler.UpdateFairMode)
+	adminMux.HandleFunc("POST /api/v1/admin/devices/push-token", adminHandler.RegisterPushToken)
+	adminMux.HandleFunc("DELETE /api/v1/admin/devices/push-token", adminHandler.DeletePushToken)
+	adminMux.HandleFunc("POST /api/v1/admin/pricing/bulk", auth.RequireAdminOnly(catalogAdminHandler.BulkUpdatePrices))
+	adminMux.HandleFunc("GET /api/v1/admin/users", auth.RequireAdminOnly(adminHandler.ListUsers))
+	adminMux.HandleFunc("POST /api/v1/admin/users", auth.RequireAdminOnly(adminHandler.CreateUser))
+	adminMux.HandleFunc("PATCH /api/v1/admin/users/{id}/status", auth.RequireAdminOnly(adminHandler.UpdateUserStatus))
 	adminMux.HandleFunc("GET /api/v1/admin/categories", catalogAdminHandler.ListCategories)
 	adminMux.HandleFunc("POST /api/v1/admin/categories", catalogAdminHandler.CreateCategory)
-	adminMux.HandleFunc("DELETE /api/v1/admin/categories/{id}", catalogAdminHandler.DeleteCategory)
+	adminMux.HandleFunc("PUT /api/v1/admin/categories/{id}", catalogAdminHandler.UpdateCategory)
+	adminMux.HandleFunc("PATCH /api/v1/admin/categories/{id}", catalogAdminHandler.UpdateCategory)
+	adminMux.HandleFunc("DELETE /api/v1/admin/categories/{id}", auth.RequireAdminOnly(catalogAdminHandler.DeleteCategory))
 	adminMux.HandleFunc("GET /api/v1/admin/products", catalogAdminHandler.ListProducts)
 	adminMux.HandleFunc("POST /api/v1/admin/products", catalogAdminHandler.CreateProduct)
 	adminMux.HandleFunc("PUT /api/v1/admin/products/{id}", catalogAdminHandler.UpdateProduct)
-	adminMux.HandleFunc("DELETE /api/v1/admin/products/{id}", catalogAdminHandler.DeleteProduct)
+	adminMux.HandleFunc("DELETE /api/v1/admin/products/{id}", auth.RequireAdminOnly(catalogAdminHandler.DeleteProduct))
 	adminMux.HandleFunc("POST /api/v1/admin/products/{id}/variants", catalogAdminHandler.AddVariant)
+	adminMux.HandleFunc("GET /api/v1/admin/variants/by-code/{code}", catalogAdminHandler.GetVariantByCode)
 	adminMux.HandleFunc("PATCH /api/v1/admin/variants/{id}", catalogAdminHandler.UpdateVariant)
+	adminMux.HandleFunc("DELETE /api/v1/admin/variants/{id}", auth.RequireAdminOnly(catalogAdminHandler.DeleteVariant))
 	adminMux.HandleFunc("POST /api/v1/admin/uploads", catalogAdminHandler.UploadImage)
 	adminMux.HandleFunc("POST /api/v1/admin/products/{id}/images", catalogAdminHandler.AttachProductImage)
-	mux.Handle("/api/v1/admin/", auth.RequireAdmin(cfg.JWTSecret, adminMux))
+	adminMux.HandleFunc("PATCH /api/v1/admin/products/{id}/images/{imageId}", catalogAdminHandler.UpdateProductImage)
+	adminMux.HandleFunc("DELETE /api/v1/admin/products/{id}/images/{imageId}", catalogAdminHandler.DeleteProductImage)
+	mux.Handle("/api/v1/admin/", auth.RequireBackoffice(cfg.JWTSecret, adminMux))
 
 	fileServer := http.FileServer(http.Dir(cfg.UploadDir))
 	mux.Handle("GET /uploads/", http.StripPrefix("/uploads/", fileServer))

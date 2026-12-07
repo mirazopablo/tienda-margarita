@@ -36,6 +36,38 @@ type CreateOrderInput struct {
 	Items           []CreateOrderItemInput `json:"items"`
 }
 
+type AdminOrderFilter struct {
+	Status string
+	Query  string
+	Limit  int
+	Offset int
+}
+
+type CreateExpressItemInput struct {
+	VariantID      string `json:"variant_id"`
+	Quantity       int    `json:"quantity"`
+	UnitPriceCents int64  `json:"unit_price_cents"`
+}
+
+type CreateExpressOrderInput struct {
+	IdempotencyKey string                   `json:"idempotency_key"`
+	OccurredAt     time.Time                `json:"occurred_at"`
+	PaymentMethod  string                   `json:"payment_method"`
+	Channel        string                   `json:"channel"`
+	Notes          string                   `json:"notes"`
+	Items          []CreateExpressItemInput `json:"items"`
+}
+
+type TodayDashboard struct {
+	Timezone                string `json:"timezone"`
+	TodaySalesCents         int64  `json:"today_sales_cents"`
+	TodayOrdersCount        int    `json:"today_orders_count"`
+	PendingReceiptsCount    int    `json:"pending_receipts_count"`
+	FairPendingReviewCount  int    `json:"fair_pending_review_count"`
+	OutOfStockVariantsCount int    `json:"out_of_stock_variants_count"`
+	LowStockVariantsCount   int    `json:"low_stock_variants_count"`
+}
+
 // OrderRepository handles transactional orders, receipt uploads, admin ops, and user lookup.
 type OrderRepository struct {
 	pool *pgxpool.Pool
@@ -51,6 +83,11 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 		return domain.Order{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	var fairModeActive bool
+	if err := tx.QueryRow(ctx, `SELECT fair_mode_active FROM store_settings WHERE id = 1`).Scan(&fairModeActive); err != nil {
+		return domain.Order{}, err
+	}
 
 	customerID, err := upsertClientUser(ctx, tx, input)
 	if err != nil {
@@ -77,7 +114,7 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 			SELECT pv.id, p.name, pv.price_cents, pv.stock, pv.attributes, pv.is_active, p.is_active
 			FROM product_variants pv
 			JOIN products p ON p.id = pv.product_id
-			WHERE pv.id = $1
+			WHERE pv.id = $1 AND pv.deleted_at IS NULL AND p.deleted_at IS NULL
 			FOR UPDATE OF pv
 		`, itemInput.VariantID).Scan(
 			&variantID, &productName, &priceCents, &stock, &attrs, &variantActive, &productActive,
@@ -89,16 +126,18 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 			return domain.Order{}, err
 		}
 
-		if stock < itemInput.Quantity {
-			return domain.Order{}, fmt.Errorf("%w: %s", ErrInsufficientStock, productName)
-		}
+		if !fairModeActive {
+			if stock < itemInput.Quantity {
+				return domain.Order{}, fmt.Errorf("%w: %s", ErrInsufficientStock, productName)
+			}
 
-		if _, err := tx.Exec(ctx, `
-			UPDATE product_variants
-			SET stock = stock - $1, updated_at = NOW()
-			WHERE id = $2
-		`, itemInput.Quantity, variantID); err != nil {
-			return domain.Order{}, err
+			if _, err := tx.Exec(ctx, `
+				UPDATE product_variants
+				SET stock = stock - $1, updated_at = NOW()
+				WHERE id = $2
+			`, itemInput.Quantity, variantID); err != nil {
+				return domain.Order{}, err
+			}
 		}
 
 		subtotal := priceCents * int64(itemInput.Quantity)
@@ -121,17 +160,25 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 	}
 	orderNumber := fmt.Sprintf("ORD-%d-%04d", time.Now().Year(), seqNum)
 
+	initialStatus := domain.OrderStatusPendingTransfer
+	stockDeducted := true
+	if fairModeActive {
+		initialStatus = domain.OrderStatusFairPendingReview
+		stockDeducted = false
+	}
+
 	var order domain.Order
 	err = tx.QueryRow(ctx, `
 		INSERT INTO orders (
-			order_number, customer_id, customer_name, customer_dni, customer_email,
+			order_number, channel, customer_id, customer_name, customer_dni, customer_email,
 			customer_phone, delivery_type, shipping_address, customer_notes,
-			payment_method, status, total_cents
+			payment_method, status, total_cents, stock_deducted
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'bank_transfer', 'pending_transfer', $10)
-		RETURNING id, order_number, customer_id, customer_name, customer_dni, customer_email,
+		VALUES ($1, 'web', $2, $3, $4, $5, $6, $7, $8, $9, 'bank_transfer', $10, $11, $12)
+		RETURNING id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
 		          customer_phone, delivery_type, shipping_address, customer_notes,
-		          payment_method, status, total_cents, created_at, updated_at
+		          payment_method, status, total_cents, stock_conflict, stock_deducted, occurred_at,
+		          created_at, updated_at
 	`,
 		orderNumber,
 		customerID,
@@ -142,13 +189,15 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 		input.DeliveryType,
 		strings.TrimSpace(input.ShippingAddress),
 		strings.TrimSpace(input.CustomerNotes),
+		string(initialStatus),
 		totalCents,
+		stockDeducted,
 	).Scan(
-		&order.ID, &order.OrderNumber, &order.CustomerID, &order.CustomerName,
-		&order.CustomerDNI, &order.CustomerEmail, &order.CustomerPhone,
-		&order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
-		&order.PaymentMethod, &order.Status, &order.TotalCents,
-		&order.CreatedAt, &order.UpdatedAt,
+		&order.ID, &order.OrderNumber, &order.IdempotencyKey, &order.Channel,
+		&order.CustomerID, &order.CustomerName, &order.CustomerDNI, &order.CustomerEmail,
+		&order.CustomerPhone, &order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
+		&order.PaymentMethod, &order.Status, &order.TotalCents, &order.StockConflict,
+		&order.StockDeducted, &order.OccurredAt, &order.CreatedAt, &order.UpdatedAt,
 	)
 	if err != nil {
 		return domain.Order{}, err
@@ -226,17 +275,17 @@ func (r *OrderRepository) AttachReceipt(ctx context.Context, orderNumber, sender
 		    status = CASE WHEN status = 'pending_transfer' THEN 'receipt_uploaded' ELSE status END,
 		    updated_at = NOW()
 		WHERE order_number = $3
-		RETURNING id, order_number, customer_id, customer_name, customer_dni, customer_email,
+		RETURNING id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
 		          customer_phone, delivery_type, shipping_address, customer_notes,
-		          payment_method, status, total_cents, transfer_sender_name, receipt_url,
-		          receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
+		          payment_method, status, total_cents, stock_conflict, stock_deducted, occurred_at,
+		          transfer_sender_name, receipt_url, receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
 	`, strings.TrimSpace(senderName), receiptURL, orderNumber).Scan(
-		&order.ID, &order.OrderNumber, &order.CustomerID, &order.CustomerName,
-		&order.CustomerDNI, &order.CustomerEmail, &order.CustomerPhone,
-		&order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
-		&order.PaymentMethod, &order.Status, &order.TotalCents,
-		&order.TransferSenderName, &order.ReceiptURL, &order.ReceiptUploadedAt,
-		&order.PaidAt, &order.AdminNotes, &order.CreatedAt, &order.UpdatedAt,
+		&order.ID, &order.OrderNumber, &order.IdempotencyKey, &order.Channel,
+		&order.CustomerID, &order.CustomerName, &order.CustomerDNI, &order.CustomerEmail,
+		&order.CustomerPhone, &order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
+		&order.PaymentMethod, &order.Status, &order.TotalCents, &order.StockConflict,
+		&order.StockDeducted, &order.OccurredAt, &order.TransferSenderName, &order.ReceiptURL,
+		&order.ReceiptUploadedAt, &order.PaidAt, &order.AdminNotes, &order.CreatedAt, &order.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Order{}, ErrNotFound
@@ -247,19 +296,19 @@ func (r *OrderRepository) AttachReceipt(ctx context.Context, orderNumber, sender
 func (r *OrderRepository) GetOrderByNumber(ctx context.Context, orderNumber string) (domain.Order, error) {
 	var order domain.Order
 	err := r.pool.QueryRow(ctx, `
-		SELECT id, order_number, customer_id, customer_name, customer_dni, customer_email,
+		SELECT id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
 		       customer_phone, delivery_type, shipping_address, customer_notes,
-		       payment_method, status, total_cents, transfer_sender_name, receipt_url,
-		       receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
+		       payment_method, status, total_cents, stock_conflict, stock_deducted, occurred_at,
+		       transfer_sender_name, receipt_url, receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
 		FROM orders
 		WHERE order_number = $1
 	`, orderNumber).Scan(
-		&order.ID, &order.OrderNumber, &order.CustomerID, &order.CustomerName,
-		&order.CustomerDNI, &order.CustomerEmail, &order.CustomerPhone,
-		&order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
-		&order.PaymentMethod, &order.Status, &order.TotalCents,
-		&order.TransferSenderName, &order.ReceiptURL, &order.ReceiptUploadedAt,
-		&order.PaidAt, &order.AdminNotes, &order.CreatedAt, &order.UpdatedAt,
+		&order.ID, &order.OrderNumber, &order.IdempotencyKey, &order.Channel,
+		&order.CustomerID, &order.CustomerName, &order.CustomerDNI, &order.CustomerEmail,
+		&order.CustomerPhone, &order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
+		&order.PaymentMethod, &order.Status, &order.TotalCents, &order.StockConflict,
+		&order.StockDeducted, &order.OccurredAt, &order.TransferSenderName, &order.ReceiptURL,
+		&order.ReceiptUploadedAt, &order.PaidAt, &order.AdminNotes, &order.CreatedAt, &order.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Order{}, ErrNotFound
@@ -348,6 +397,115 @@ func (r *OrderRepository) ListOrders(ctx context.Context, statusFilter string) (
 	return orders, nil
 }
 
+func (r *OrderRepository) ListOrdersPaginated(
+	ctx context.Context,
+	filter AdminOrderFilter,
+) ([]domain.Order, int, error) {
+	conditions := []string{"1=1"}
+	var args []any
+
+	status := strings.TrimSpace(filter.Status)
+	if status != "" && status != "all" {
+		args = append(args, status)
+		conditions = append(conditions, fmt.Sprintf("status = $%d", len(args)))
+	}
+	if q := strings.TrimSpace(filter.Query); q != "" {
+		args = append(args, "%"+q+"%")
+		idx := len(args)
+		conditions = append(conditions, fmt.Sprintf(`(
+			order_number ILIKE $%d
+			OR unaccent(customer_name) ILIKE unaccent($%d)
+			OR unaccent(transfer_sender_name) ILIKE unaccent($%d)
+		)`, idx, idx, idx))
+	}
+
+	whereClause := strings.Join(conditions, " AND ")
+
+	var total int
+	if err := r.pool.QueryRow(ctx, fmt.Sprintf("SELECT COUNT(*) FROM orders WHERE %s", whereClause), args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	if total == 0 {
+		return []domain.Order{}, 0, nil
+	}
+
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	orderBy := `
+		CASE status
+			WHEN 'receipt_uploaded' THEN 0
+			WHEN 'pending_transfer' THEN 1
+			WHEN 'paid' THEN 2
+			ELSE 3
+		END,
+		created_at DESC
+	`
+	if status != "" && status != "all" {
+		orderBy = "created_at DESC"
+	}
+
+	pageArgs := append(append([]any{}, args...), limit, offset)
+	query := fmt.Sprintf(`
+		SELECT id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
+		       customer_phone, delivery_type, shipping_address, customer_notes,
+		       payment_method, status, total_cents, stock_conflict, stock_deducted, occurred_at,
+		       transfer_sender_name, receipt_url, receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
+		FROM orders
+		WHERE %s
+		ORDER BY %s
+		LIMIT $%d OFFSET $%d
+	`, whereClause, orderBy, len(args)+1, len(args)+2)
+
+	rows, err := r.pool.Query(ctx, query, pageArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	orders := make([]domain.Order, 0)
+	orderIDs := make([]string, 0)
+	for rows.Next() {
+		var o domain.Order
+		if err := rows.Scan(
+			&o.ID, &o.OrderNumber, &o.IdempotencyKey, &o.Channel,
+			&o.CustomerID, &o.CustomerName, &o.CustomerDNI, &o.CustomerEmail,
+			&o.CustomerPhone, &o.DeliveryType, &o.ShippingAddress, &o.CustomerNotes,
+			&o.PaymentMethod, &o.Status, &o.TotalCents, &o.StockConflict,
+			&o.StockDeducted, &o.OccurredAt, &o.TransferSenderName, &o.ReceiptURL,
+			&o.ReceiptUploadedAt, &o.PaidAt, &o.AdminNotes, &o.CreatedAt, &o.UpdatedAt,
+		); err != nil {
+			return nil, 0, err
+		}
+		o.Items = []domain.OrderItem{}
+		orderIDs = append(orderIDs, o.ID)
+		orders = append(orders, o)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(orderIDs) == 0 {
+		return orders, total, nil
+	}
+
+	itemsByOrder, err := r.fetchOrderItems(ctx, orderIDs)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range orders {
+		if items, ok := itemsByOrder[orders[i].ID]; ok {
+			orders[i].Items = items
+		}
+	}
+	return orders, total, nil
+}
+
 func (r *OrderRepository) UpdateOrderStatus(
 	ctx context.Context,
 	orderID string,
@@ -361,7 +519,8 @@ func (r *OrderRepository) UpdateOrderStatus(
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var currentStatus domain.OrderStatus
-	err = tx.QueryRow(ctx, `SELECT status FROM orders WHERE id = $1 FOR UPDATE`, orderID).Scan(&currentStatus)
+	var stockDeducted bool
+	err = tx.QueryRow(ctx, `SELECT status, stock_deducted FROM orders WHERE id = $1 FOR UPDATE`, orderID).Scan(&currentStatus, &stockDeducted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Order{}, ErrNotFound
 	}
@@ -373,8 +532,59 @@ func (r *OrderRepository) UpdateOrderStatus(
 		return domain.Order{}, ErrInvalidTransition
 	}
 
-	// Atomically restore stock when transitioning into cancelled for the first time.
-	if nextStatus == domain.OrderStatusCancelled && currentStatus != domain.OrderStatusCancelled {
+	// Deduct stock atomically when approving a fair-mode order for the first time.
+	if !stockDeducted && nextStatus != domain.OrderStatusCancelled && nextStatus != domain.OrderStatusFairPendingReview {
+		rows, err := tx.Query(ctx, `
+			SELECT oi.variant_id, oi.quantity, oi.product_name_snapshot
+			FROM order_items oi
+			WHERE oi.order_id = $1 AND oi.variant_id IS NOT NULL
+		`, orderID)
+		if err != nil {
+			return domain.Order{}, err
+		}
+		type deductItem struct {
+			variantID string
+			qty       int
+			name      string
+		}
+		var toDeduct []deductItem
+		for rows.Next() {
+			var it deductItem
+			if err := rows.Scan(&it.variantID, &it.qty, &it.name); err != nil {
+				rows.Close()
+				return domain.Order{}, err
+			}
+			toDeduct = append(toDeduct, it)
+		}
+		rows.Close()
+
+		for _, item := range toDeduct {
+			var currentStock int
+			err := tx.QueryRow(ctx, `
+				SELECT stock FROM product_variants WHERE id = $1 FOR UPDATE
+			`, item.variantID).Scan(&currentStock)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return domain.Order{}, ErrInvalidVariant
+			}
+			if err != nil {
+				return domain.Order{}, err
+			}
+			if currentStock < item.qty {
+				return domain.Order{}, fmt.Errorf("%w: %s", ErrInsufficientStock, item.name)
+			}
+			if _, err := tx.Exec(ctx, `
+				UPDATE product_variants
+				SET stock = stock - $1, updated_at = NOW()
+				WHERE id = $2
+			`, item.qty, item.variantID); err != nil {
+				return domain.Order{}, err
+			}
+		}
+		stockDeducted = true
+	}
+
+	// Atomically restore stock when transitioning into cancelled for the first time (only if stock was deducted).
+	if nextStatus == domain.OrderStatusCancelled && currentStatus != domain.OrderStatusCancelled && stockDeducted {
 		rows, err := tx.Query(ctx, `
 			SELECT variant_id, quantity
 			FROM order_items
@@ -413,21 +623,22 @@ func (r *OrderRepository) UpdateOrderStatus(
 	err = tx.QueryRow(ctx, `
 		UPDATE orders
 		SET status = $1::text,
-		    admin_notes = CASE WHEN $2 <> '' THEN $2 ELSE admin_notes END,
+		    stock_deducted = $2,
+		    admin_notes = CASE WHEN $3 <> '' THEN $3 ELSE admin_notes END,
 		    paid_at = CASE WHEN $1::text = 'paid' AND paid_at IS NULL THEN NOW() ELSE paid_at END,
 		    updated_at = NOW()
-		WHERE id = $3
-		RETURNING id, order_number, customer_id, customer_name, customer_dni, customer_email,
+		WHERE id = $4
+		RETURNING id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
 		          customer_phone, delivery_type, shipping_address, customer_notes,
-		          payment_method, status, total_cents, transfer_sender_name, receipt_url,
-		          receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
-	`, string(nextStatus), strings.TrimSpace(adminNotes), orderID).Scan(
-		&order.ID, &order.OrderNumber, &order.CustomerID, &order.CustomerName,
-		&order.CustomerDNI, &order.CustomerEmail, &order.CustomerPhone,
-		&order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
-		&order.PaymentMethod, &order.Status, &order.TotalCents,
-		&order.TransferSenderName, &order.ReceiptURL, &order.ReceiptUploadedAt,
-		&order.PaidAt, &order.AdminNotes, &order.CreatedAt, &order.UpdatedAt,
+		          payment_method, status, total_cents, stock_conflict, stock_deducted, occurred_at,
+		          transfer_sender_name, receipt_url, receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
+	`, string(nextStatus), stockDeducted, strings.TrimSpace(adminNotes), orderID).Scan(
+		&order.ID, &order.OrderNumber, &order.IdempotencyKey, &order.Channel,
+		&order.CustomerID, &order.CustomerName, &order.CustomerDNI, &order.CustomerEmail,
+		&order.CustomerPhone, &order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
+		&order.PaymentMethod, &order.Status, &order.TotalCents, &order.StockConflict,
+		&order.StockDeducted, &order.OccurredAt, &order.TransferSenderName, &order.ReceiptURL,
+		&order.ReceiptUploadedAt, &order.PaidAt, &order.AdminNotes, &order.CreatedAt, &order.UpdatedAt,
 	)
 	if err != nil {
 		return domain.Order{}, err
@@ -453,7 +664,8 @@ func (r *OrderRepository) UpdateStoreSettings(ctx context.Context, s domain.Stor
 		    updated_at = NOW()
 		WHERE id = 1
 		RETURNING store_name, whatsapp_number, bank_name, bank_account_holder,
-		          bank_cbu_cvu, bank_alias, transfer_instructions, updated_at
+		          bank_cbu_cvu, bank_alias, transfer_instructions,
+		          fair_mode_active, fair_mode_message, fair_mode_updated_at, updated_at
 	`,
 		strings.TrimSpace(s.StoreName),
 		strings.TrimSpace(s.WhatsAppNumber),
@@ -465,9 +677,250 @@ func (r *OrderRepository) UpdateStoreSettings(ctx context.Context, s domain.Stor
 	).Scan(
 		&updated.StoreName, &updated.WhatsAppNumber, &updated.BankName,
 		&updated.BankAccountHolder, &updated.BankCBUCVU, &updated.BankAlias,
-		&updated.TransferInstructions, &updated.UpdatedAt,
+		&updated.TransferInstructions, &updated.FairModeActive, &updated.FairModeMessage,
+		&updated.FairModeUpdatedAt, &updated.UpdatedAt,
 	)
 	return updated, err
+}
+
+func (r *OrderRepository) UpdateFairMode(ctx context.Context, active bool, message string) (domain.StoreSettings, error) {
+	var updated domain.StoreSettings
+	err := r.pool.QueryRow(ctx, `
+		UPDATE store_settings
+		SET fair_mode_active = $1,
+		    fair_mode_message = $2,
+		    fair_mode_updated_at = NOW(),
+		    updated_at = NOW()
+		WHERE id = 1
+		RETURNING store_name, whatsapp_number, bank_name, bank_account_holder,
+		          bank_cbu_cvu, bank_alias, transfer_instructions,
+		          fair_mode_active, fair_mode_message, fair_mode_updated_at, updated_at
+	`, active, strings.TrimSpace(message)).Scan(
+		&updated.StoreName, &updated.WhatsAppNumber, &updated.BankName,
+		&updated.BankAccountHolder, &updated.BankCBUCVU, &updated.BankAlias,
+		&updated.TransferInstructions, &updated.FairModeActive, &updated.FairModeMessage,
+		&updated.FairModeUpdatedAt, &updated.UpdatedAt,
+	)
+	return updated, err
+}
+
+func (r *OrderRepository) CreateExpressOrder(
+	ctx context.Context,
+	input CreateExpressOrderInput,
+) (domain.Order, bool, error) {
+	var existing domain.Order
+	err := r.pool.QueryRow(ctx, `
+		SELECT id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
+		       customer_phone, delivery_type, shipping_address, customer_notes,
+		       payment_method, status, total_cents, stock_conflict, stock_deducted, occurred_at,
+		       transfer_sender_name, receipt_url, receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
+		FROM orders
+		WHERE idempotency_key = $1
+	`, input.IdempotencyKey).Scan(
+		&existing.ID, &existing.OrderNumber, &existing.IdempotencyKey, &existing.Channel,
+		&existing.CustomerID, &existing.CustomerName, &existing.CustomerDNI, &existing.CustomerEmail,
+		&existing.CustomerPhone, &existing.DeliveryType, &existing.ShippingAddress, &existing.CustomerNotes,
+		&existing.PaymentMethod, &existing.Status, &existing.TotalCents, &existing.StockConflict,
+		&existing.StockDeducted, &existing.OccurredAt, &existing.TransferSenderName, &existing.ReceiptURL,
+		&existing.ReceiptUploadedAt, &existing.PaidAt, &existing.AdminNotes, &existing.CreatedAt, &existing.UpdatedAt,
+	)
+	if err == nil {
+		itemsByOrder, fetchErr := r.fetchOrderItems(ctx, []string{existing.ID})
+		if fetchErr != nil {
+			return domain.Order{}, false, fetchErr
+		}
+		existing.Items = itemsByOrder[existing.ID]
+		return existing, false, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return domain.Order{}, false, err
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return domain.Order{}, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	occurredAt := input.OccurredAt
+	if occurredAt.IsZero() {
+		occurredAt = time.Now()
+	}
+
+	var totalCents int64
+	stockConflict := false
+	preparedItems := make([]domain.OrderItem, 0, len(input.Items))
+
+	for _, itemInput := range input.Items {
+		if itemInput.Quantity <= 0 {
+			return domain.Order{}, false, ErrInvalidVariant
+		}
+
+		var variantID string
+		var productName string
+		var dbPriceCents int64
+		var stock int
+		var attrs json.RawMessage
+
+		err := tx.QueryRow(ctx, `
+			SELECT pv.id, p.name, pv.price_cents, pv.stock, pv.attributes
+			FROM product_variants pv
+			JOIN products p ON p.id = pv.product_id
+			WHERE pv.id = $1 AND pv.deleted_at IS NULL AND p.deleted_at IS NULL
+			FOR UPDATE OF pv
+		`, itemInput.VariantID).Scan(&variantID, &productName, &dbPriceCents, &stock, &attrs)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.Order{}, false, ErrInvalidVariant
+		}
+		if err != nil {
+			return domain.Order{}, false, err
+		}
+
+		nextStock := stock - itemInput.Quantity
+		if nextStock < 0 {
+			nextStock = 0
+			stockConflict = true
+		}
+
+		if _, err := tx.Exec(ctx, `
+			UPDATE product_variants
+			SET stock = $1, updated_at = NOW()
+			WHERE id = $2
+		`, nextStock, variantID); err != nil {
+			return domain.Order{}, false, err
+		}
+
+		unitPrice := itemInput.UnitPriceCents
+		if unitPrice <= 0 {
+			unitPrice = dbPriceCents
+		}
+		subtotal := unitPrice * int64(itemInput.Quantity)
+		totalCents += subtotal
+
+		vID := variantID
+		preparedItems = append(preparedItems, domain.OrderItem{
+			VariantID:                 &vID,
+			ProductNameSnapshot:       productName,
+			VariantAttributesSnapshot: attrs,
+			UnitPriceCentsSnapshot:    unitPrice,
+			Quantity:                  itemInput.Quantity,
+			SubtotalCents:             subtotal,
+		})
+	}
+
+	var seqNum int64
+	if err := tx.QueryRow(ctx, `SELECT nextval('order_number_seq')`).Scan(&seqNum); err != nil {
+		return domain.Order{}, false, err
+	}
+	orderNumber := fmt.Sprintf("ORD-%d-%04d", occurredAt.Year(), seqNum)
+
+	var order domain.Order
+	err = tx.QueryRow(ctx, `
+		INSERT INTO orders (
+			order_number, idempotency_key, channel, customer_name, customer_email, customer_phone,
+			delivery_type, payment_method, status, total_cents, stock_conflict, stock_deducted,
+			occurred_at, paid_at, admin_notes
+		)
+		VALUES ($1, $2, $3, 'Venta Presencial', '', '', 'pickup', $4, 'paid', $5, $6, TRUE, $7, $7, $8)
+		RETURNING id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
+		          customer_phone, delivery_type, shipping_address, customer_notes,
+		          payment_method, status, total_cents, stock_conflict, stock_deducted, occurred_at,
+		          transfer_sender_name, receipt_url, receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
+	`,
+		orderNumber,
+		input.IdempotencyKey,
+		input.Channel,
+		input.PaymentMethod,
+		totalCents,
+		stockConflict,
+		occurredAt,
+		strings.TrimSpace(input.Notes),
+	).Scan(
+		&order.ID, &order.OrderNumber, &order.IdempotencyKey, &order.Channel,
+		&order.CustomerID, &order.CustomerName, &order.CustomerDNI, &order.CustomerEmail,
+		&order.CustomerPhone, &order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
+		&order.PaymentMethod, &order.Status, &order.TotalCents, &order.StockConflict,
+		&order.StockDeducted, &order.OccurredAt, &order.TransferSenderName, &order.ReceiptURL,
+		&order.ReceiptUploadedAt, &order.PaidAt, &order.AdminNotes, &order.CreatedAt, &order.UpdatedAt,
+	)
+	if err != nil {
+		return domain.Order{}, false, err
+	}
+
+	for i := range preparedItems {
+		item := &preparedItems[i]
+		err := tx.QueryRow(ctx, `
+			INSERT INTO order_items (
+				order_id, variant_id, product_name_snapshot, variant_attributes_snapshot,
+				unit_price_cents_snapshot, quantity, subtotal_cents
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			RETURNING id
+		`,
+			order.ID, item.VariantID, item.ProductNameSnapshot, item.VariantAttributesSnapshot,
+			item.UnitPriceCentsSnapshot, item.Quantity, item.SubtotalCents,
+		).Scan(&item.ID)
+		if err != nil {
+			return domain.Order{}, false, err
+		}
+		item.OrderID = order.ID
+	}
+	order.Items = preparedItems
+
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Order{}, false, err
+	}
+	return order, true, nil
+}
+
+func (r *OrderRepository) GetTodayDashboard(ctx context.Context) (TodayDashboard, error) {
+	var dash TodayDashboard
+	err := r.pool.QueryRow(ctx, `
+		WITH tz AS (
+			SELECT timezone,
+			       (date_trunc('day', NOW() AT TIME ZONE timezone) AT TIME ZONE timezone) AS day_start
+			FROM store_settings
+			WHERE id = 1
+		)
+		SELECT
+			tz.timezone,
+			COALESCE((
+				SELECT SUM(o.total_cents)
+				FROM orders o, tz
+				WHERE o.status IN ('paid', 'preparing', 'shipped', 'ready_for_pickup')
+				  AND COALESCE(o.paid_at, o.occurred_at, o.created_at) >= tz.day_start
+			), 0),
+			(
+				SELECT COUNT(*)
+				FROM orders o, tz
+				WHERE o.status <> 'cancelled'
+				  AND o.created_at >= tz.day_start
+			),
+			(SELECT COUNT(*) FROM orders WHERE status = 'receipt_uploaded'),
+			(SELECT COUNT(*) FROM orders WHERE status = 'fair_pending_review'),
+			(
+				SELECT COUNT(*)
+				FROM product_variants pv
+				JOIN products p ON p.id = pv.product_id
+				WHERE pv.deleted_at IS NULL AND p.deleted_at IS NULL AND pv.is_active = TRUE AND pv.stock = 0
+			),
+			(
+				SELECT COUNT(*)
+				FROM product_variants pv
+				JOIN products p ON p.id = pv.product_id
+				WHERE pv.deleted_at IS NULL AND p.deleted_at IS NULL AND pv.is_active = TRUE AND pv.stock > 0 AND pv.stock <= pv.min_stock
+			)
+		FROM tz
+	`).Scan(
+		&dash.Timezone,
+		&dash.TodaySalesCents,
+		&dash.TodayOrdersCount,
+		&dash.PendingReceiptsCount,
+		&dash.FairPendingReviewCount,
+		&dash.OutOfStockVariantsCount,
+		&dash.LowStockVariantsCount,
+	)
+	return dash, err
 }
 
 func (r *OrderRepository) FindAdminByEmail(ctx context.Context, email string) (domain.User, error) {

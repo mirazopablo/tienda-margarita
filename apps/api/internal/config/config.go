@@ -3,7 +3,9 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Config holds runtime configuration loaded from environment variables.
@@ -16,10 +18,18 @@ type Config struct {
 	CookieSecure     bool
 	TelegramBotToken string
 	TelegramChatID   string
+	FCMProjectID     string
+	FCMClientEmail   string
+	FCMPrivateKey    string
+	AccessTokenTTL   time.Duration
+	RefreshTokenTTL  time.Duration
 }
 
 // Load reads environment variables and validates required settings.
 func Load() (Config, error) {
+	accessMinutes := getEnvIntOrDefault("ACCESS_TOKEN_TTL_MINUTES", 60)
+	refreshDays := getEnvIntOrDefault("REFRESH_TOKEN_TTL_DAYS", 60)
+
 	cfg := Config{
 		Port:             getEnvOrDefault("PORT", "8080"),
 		DatabaseURL:      os.Getenv("DATABASE_URL"),
@@ -29,6 +39,11 @@ func Load() (Config, error) {
 		CookieSecure:     strings.EqualFold(os.Getenv("COOKIE_SECURE"), "true"),
 		TelegramBotToken: os.Getenv("TELEGRAM_BOT_TOKEN"),
 		TelegramChatID:   os.Getenv("TELEGRAM_CHAT_ID"),
+		FCMProjectID:     strings.TrimSpace(os.Getenv("FCM_PROJECT_ID")),
+		FCMClientEmail:   strings.TrimSpace(os.Getenv("FCM_CLIENT_EMAIL")),
+		FCMPrivateKey:    strings.ReplaceAll(strings.TrimSpace(os.Getenv("FCM_PRIVATE_KEY")), `\n`, "\n"),
+		AccessTokenTTL:   time.Duration(accessMinutes) * time.Minute,
+		RefreshTokenTTL:  time.Duration(refreshDays) * 24 * time.Hour,
 	}
 
 	if cfg.DatabaseURL == "" {
@@ -46,4 +61,16 @@ func getEnvOrDefault(key, fallback string) string {
 		return val
 	}
 	return fallback
+}
+
+func getEnvIntOrDefault(key string, fallback int) int {
+	val := strings.TrimSpace(os.Getenv(key))
+	if val == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(val)
+	if err != nil || parsed <= 0 {
+		return fallback
+	}
+	return parsed
 }
