@@ -26,6 +26,7 @@ import {
 const STATUS_LABELS: Record<OrderStatus, string> = {
   pending_transfer: "Esperando transferencia",
   receipt_uploaded: "Comprobante en revisión",
+  fair_pending_review: "Pendiente revisión (Feria)",
   paid: "Pago confirmado",
   preparing: "En preparación",
   ready_for_pickup: "Listo para retirar",
@@ -36,6 +37,7 @@ const STATUS_LABELS: Record<OrderStatus, string> = {
 const FILTER_OPTIONS: { value: string; label: string }[] = [
   { value: "all", label: "Todos" },
   { value: "receipt_uploaded", label: "Por revisar" },
+  { value: "fair_pending_review", label: "Modo Feria" },
   { value: "pending_transfer", label: "Sin comprobante" },
   { value: "paid", label: "Pagados" },
   { value: "preparing", label: "En preparación" },
@@ -69,6 +71,7 @@ function buildCustomerWhatsAppUrl(order: Order, storeName: string): string | nul
   const statusMessages: Record<OrderStatus, string> = {
     pending_transfer: `¡Hola ${firstName}! Recibimos tu pedido ${order.order_number} en ${storeName}. Cuando realices la transferencia por ${totalFormatted}, recordá adjuntarnos el comprobante.`,
     receipt_uploaded: `¡Hola ${firstName}! Recibimos tu comprobante del pedido ${order.order_number} en ${storeName}. Lo estamos verificando y te avisamos ni bien quede confirmado.`,
+    fair_pending_review: `¡Hola ${firstName}! Recibimos tu pedido ${order.order_number} en ${storeName} durante la feria. Ya confirmamos disponibilidad y te pasamos los datos para coordinar el pago/retiro.`,
     paid: `¡Hola ${firstName}! Confirmamos el pago de tu pedido ${order.order_number} en ${storeName}. ¡Ya lo estamos preparando!`,
     preparing: `¡Hola ${firstName}! Tu pedido ${order.order_number} en ${storeName} ya está en preparación.`,
     ready_for_pickup: `¡Hola ${firstName}! Tu pedido ${order.order_number} en ${storeName} ya está listo para retirar.`,

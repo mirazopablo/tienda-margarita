@@ -1,6 +1,7 @@
 export type OrderStatus =
   | "pending_transfer"
   | "receipt_uploaded"
+  | "fair_pending_review"
   | "paid"
   | "preparing"
   | "shipped"
@@ -17,6 +18,8 @@ export interface StoreSettings {
   bank_cbu_cvu: string;
   bank_alias: string;
   transfer_instructions: string;
+  fair_mode_active?: boolean;
+  fair_mode_message?: string;
   updated_at: string;
 }
 

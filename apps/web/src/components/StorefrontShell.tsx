@@ -186,6 +186,15 @@ export function StorefrontShell({
       </header>
 
       <main className="flex-1">
+        {storeSettings?.fair_mode_active && (
+          <div
+            role="status"
+            className="border-b border-accent/40 bg-accent-soft/50 px-4 py-2.5 text-center text-xs font-medium text-foreground sm:text-sm"
+          >
+            {storeSettings.fair_mode_message?.trim() ||
+              "Estamos participando de una feria presencial. Podés dejar tu pedido y coordinamos disponibilidad o retiro por WhatsApp."}
+          </div>
+        )}
         {/* Hero */}
         <section className="border-b border-border bg-linear-to-b from-surface to-background">
           <div className="mx-auto grid max-w-6xl items-center gap-6 px-4 py-8 sm:gap-10 sm:py-16 lg:grid-cols-12 lg:py-20">
