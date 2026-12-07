@@ -1,0 +1,71 @@
+package notify
+
+import (
+	"context"
+	"time"
+
+	"tiendas-multiples/api/internal/domain"
+)
+
+// OrderNotifier abstracts order lifecycle notifications across channels (Telegram, FCM Push).
+type OrderNotifier interface {
+	NotifyNewOrder(order domain.Order)
+	NotifyReceiptUploaded(order domain.Order)
+}
+
+// ChannelProvider resolves the configured notification_channel ('telegram', 'push', or 'both').
+type ChannelProvider func(ctx context.Context) (string, error)
+
+// ChannelDispatcher routes notifications based on the store's configured notification_channel.
+type ChannelDispatcher struct {
+	telegram        *TelegramNotifier
+	fcm             *FCMNotifier
+	channelProvider ChannelProvider
+}
+
+func NewChannelDispatcher(
+	telegram *TelegramNotifier,
+	fcm *FCMNotifier,
+	channelProvider ChannelProvider,
+) *ChannelDispatcher {
+	return &ChannelDispatcher{
+		telegram:        telegram,
+		fcm:             fcm,
+		channelProvider: channelProvider,
+	}
+}
+
+func (d *ChannelDispatcher) NotifyNewOrder(order domain.Order) {
+	ch := d.resolveChannel()
+	if (ch == "telegram" || ch == "both") && d.telegram != nil {
+		d.telegram.NotifyNewOrder(order)
+	}
+	if (ch == "push" || ch == "both") && d.fcm != nil {
+		d.fcm.NotifyNewOrder(order)
+	}
+}
+
+func (d *ChannelDispatcher) NotifyReceiptUploaded(order domain.Order) {
+	ch := d.resolveChannel()
+	if (ch == "telegram" || ch == "both") && d.telegram != nil {
+		d.telegram.NotifyReceiptUploaded(order)
+	}
+	if (ch == "push" || ch == "both") && d.fcm != nil {
+		d.fcm.NotifyReceiptUploaded(order)
+	}
+}
+
+func (d *ChannelDispatcher) resolveChannel() string {
+	if d.channelProvider == nil {
+		return "telegram"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	ch, err := d.channelProvider(ctx)
+	if err != nil || ch == "" {
+		return "telegram"
+	}
+	return ch
+}
+
