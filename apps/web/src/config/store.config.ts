@@ -5,6 +5,7 @@ export interface StoreConfig {
   locale: string;
   currency: string;
   logoPath: string;
+  useMockCatalog?: boolean;
   whatsappDemoNumber: string;
   bankDemo: {
     bankName: string;
