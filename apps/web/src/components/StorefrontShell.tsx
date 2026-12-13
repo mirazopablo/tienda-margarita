@@ -4,8 +4,16 @@ import Image from "next/image";
 import { useState, useSyncExternalStore, type CSSProperties } from "react";
 import { storeConfig } from "@/config/store.config";
 import { resolveAssetUrl } from "@/services/api";
-import type { Category, Product, ProductVariant, StoreBranding, StoreSettings } from "@/types/store";
+import type {
+  Category,
+  Product,
+  ProductImage,
+  ProductVariant,
+  StoreBranding,
+  StoreSettings,
+} from "@/types/store";
 import { CartDialog, type CartItem } from "./CartDialog";
+import { ImageLightboxDialog } from "./ImageLightboxDialog";
 import { ProductCard } from "./ProductCard";
 
 interface StorefrontShellProps {
@@ -77,6 +85,17 @@ export function StorefrontShell({
   );
   const [cartOpen, setCartOpen] = useState(false);
   const [logoError, setLogoError] = useState(false);
+  const [galleryState, setGalleryState] = useState<{
+    open: boolean;
+    images: ProductImage[];
+    activeIndex: number;
+    productName: string;
+  }>({
+    open: false,
+    images: [],
+    activeIndex: 0,
+    productName: "",
+  });
 
   const resolvedStoreName = branding?.store_name?.trim() || storeConfig.storeName;
   const resolvedLogoSrc = branding?.logo_url?.trim()
@@ -351,6 +370,14 @@ export function StorefrontShell({
                   }
                   priority={index < 3}
                   onAddToCart={handleAddToCart}
+                  onOpenGallery={(images, startIndex, productName) =>
+                    setGalleryState({
+                      open: true,
+                      images,
+                      activeIndex: startIndex,
+                      productName,
+                    })
+                  }
                 />
               ))}
             </div>
@@ -429,6 +456,17 @@ export function StorefrontShell({
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveItem}
         onClearCart={() => writeCartItems([])}
+      />
+
+      <ImageLightboxDialog
+        open={galleryState.open}
+        images={galleryState.images}
+        activeIndex={galleryState.activeIndex}
+        productName={galleryState.productName}
+        onChangeIndex={(nextIndex) =>
+          setGalleryState((prev) => ({ ...prev, activeIndex: nextIndex }))
+        }
+        onClose={() => setGalleryState((prev) => ({ ...prev, open: false }))}
       />
     </div>
   );
