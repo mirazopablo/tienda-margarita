@@ -310,3 +310,18 @@ export function adminAttachProductImage(
     body: JSON.stringify({ url, alt_text: altText }),
   });
 }
+
+export function adminAttachProductImages(
+  productId: string,
+  images: {
+    url: string;
+    alt_text: string;
+    sort_order?: number;
+    is_primary?: boolean;
+  }[],
+): Promise<unknown> {
+  return apiFetch(`/api/v1/admin/products/${productId}/images`, {
+    method: "POST",
+    body: JSON.stringify({ images }),
+  });
+}
