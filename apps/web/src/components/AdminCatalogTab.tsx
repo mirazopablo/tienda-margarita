@@ -1,10 +1,17 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import {
   ApiError,
-  adminAttachProductImage,
+  adminAttachProductImages,
   adminCreateCategory,
   adminCreateProduct,
   adminDeleteCategory,
@@ -17,6 +24,25 @@ import {
   resolveAssetUrl,
 } from "@/services/api";
 import type { Category, Product, ProductVariant } from "@/types/store";
+import { CameraCaptureDialog } from "./CameraCaptureDialog";
+
+interface StagedPhoto {
+  id: string;
+  file: File;
+  previewUrl: string;
+}
+
+type CameraTarget =
+  | { mode: "new-product" }
+  | { mode: "existing-product"; product: Product };
+
+function createStagedPhoto(file: File): StagedPhoto {
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    file,
+    previewUrl: URL.createObjectURL(file),
+  };
+}
 
 function VariantRow({
   variant,
@@ -103,8 +129,23 @@ export function AdminCatalogTab() {
   const [pricePesos, setPricePesos] = useState("");
   const [stock, setStock] = useState("10");
   const [presentation, setPresentation] = useState("Estándar");
-  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [stagedPhotos, setStagedPhotos] = useState<StagedPhoto[]>([]);
   const [creatingProduct, setCreatingProduct] = useState(false);
+  const [uploadingProductId, setUploadingProductId] = useState<string | null>(
+    null,
+  );
+  const [cameraTarget, setCameraTarget] = useState<CameraTarget | null>(null);
+  const [savingCameraPhotos, setSavingCameraPhotos] = useState(false);
+  const stagedPreviewUrlsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    return () => {
+      for (const url of stagedPreviewUrlsRef.current) {
+        URL.revokeObjectURL(url);
+      }
+      stagedPreviewUrlsRef.current = [];
+    };
+  }, []);
 
   const loadCatalog = useCallback(async () => {
     try {
@@ -164,6 +205,37 @@ export function AdminCatalogTab() {
     }
   }
 
+  function appendStagedFiles(files: File[]) {
+    if (files.length === 0) return;
+    const nextItems = files.map((file) => {
+      const staged = createStagedPhoto(file);
+      stagedPreviewUrlsRef.current.push(staged.previewUrl);
+      return staged;
+    });
+    setStagedPhotos((prev) => [...prev, ...nextItems]);
+  }
+
+  function handleRemoveStagedPhoto(photoId: string) {
+    setStagedPhotos((prev) => {
+      const target = prev.find((p) => p.id === photoId);
+      if (target) {
+        URL.revokeObjectURL(target.previewUrl);
+        stagedPreviewUrlsRef.current = stagedPreviewUrlsRef.current.filter(
+          (url) => url !== target.previewUrl,
+        );
+      }
+      return prev.filter((p) => p.id !== photoId);
+    });
+  }
+
+  function clearStagedPhotos() {
+    for (const photo of stagedPhotos) {
+      URL.revokeObjectURL(photo.previewUrl);
+    }
+    stagedPreviewUrlsRef.current = [];
+    setStagedPhotos([]);
+  }
+
   async function handleCreateProduct(e: FormEvent) {
     e.preventDefault();
     if (!name.trim() || !pricePesos) return;
@@ -171,29 +243,41 @@ export function AdminCatalogTab() {
     setErrorMsg("");
 
     try {
-      let imageUrl = "";
-      if (imageFile) {
-        const uploaded = await adminUploadImage(imageFile);
-        imageUrl = uploaded.url;
+      const uploadedUrls: string[] = [];
+      for (const photo of stagedPhotos) {
+        const uploaded = await adminUploadImage(photo.file);
+        uploadedUrls.push(uploaded.url);
       }
 
-      await adminCreateProduct({
+      const trimmedName = name.trim();
+      const created = await adminCreateProduct({
         category_id: categoryId || null,
-        name: name.trim(),
+        name: trimmedName,
         description: description.trim(),
         sku: "",
         price_cents: Math.max(0, Math.round(Number(pricePesos) * 100)),
         stock: Math.max(0, Math.round(Number(stock) || 0)),
         attributes: { presentacion: presentation.trim() || "Estándar" },
-        image_url: imageUrl,
+        image_url: uploadedUrls[0] ?? "",
       });
+
+      if (uploadedUrls.length > 1) {
+        await adminAttachProductImages(
+          created.id,
+          uploadedUrls.slice(1).map((url, idx) => ({
+            url,
+            alt_text: trimmedName,
+            sort_order: idx + 1,
+          })),
+        );
+      }
 
       setName("");
       setDescription("");
       setPricePesos("");
       setStock("10");
       setPresentation("Estándar");
-      setImageFile(null);
+      clearStagedPhotos();
       await loadCatalog();
     } catch (err) {
       setErrorMsg(
@@ -214,11 +298,72 @@ export function AdminCatalogTab() {
     await loadCatalog();
   }
 
-  async function handleAttachPhoto(product: Product, file: File | null) {
-    if (!file) return;
-    const uploaded = await adminUploadImage(file);
-    await adminAttachProductImage(product.id, uploaded.url, product.name);
-    await loadCatalog();
+  async function handleAttachPhotos(product: Product, files: File[]) {
+    if (files.length === 0) return;
+    setUploadingProductId(product.id);
+    setErrorMsg("");
+    try {
+      const uploadedUrls: string[] = [];
+      for (const file of files) {
+        const uploaded = await adminUploadImage(file);
+        uploadedUrls.push(uploaded.url);
+      }
+
+      const baseOrder = product.images?.length ?? 0;
+      await adminAttachProductImages(
+        product.id,
+        uploadedUrls.map((url, idx) => ({
+          url,
+          alt_text: product.name,
+          sort_order: baseOrder + idx,
+        })),
+      );
+      await loadCatalog();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiError
+          ? err.message
+          : "No se pudieron subir las fotos",
+      );
+    } finally {
+      setUploadingProductId(null);
+    }
+  }
+
+  function handleNewProductGalleryChange(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    appendStagedFiles(files);
+  }
+
+  function handleExistingProductGalleryChange(
+    product: Product,
+    e: ChangeEvent<HTMLInputElement>,
+  ) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    void handleAttachPhotos(product, files);
+  }
+
+  async function handleCameraConfirm(files: File[]) {
+    if (!cameraTarget || files.length === 0) {
+      setCameraTarget(null);
+      return;
+    }
+
+    if (cameraTarget.mode === "new-product") {
+      appendStagedFiles(files);
+      setCameraTarget(null);
+      return;
+    }
+
+    setSavingCameraPhotos(true);
+    try {
+      await handleAttachPhotos(cameraTarget.product, files);
+      setCameraTarget(null);
+    } finally {
+      setSavingCameraPhotos(false);
+    }
   }
 
   const categoryMap = new Map(categories.map((c) => [c.id, c.name]));
@@ -370,15 +515,61 @@ export function AdminCatalogTab() {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-muted">
-              Foto del producto (JPG, PNG, WEBP)
-            </label>
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={(e) => setImageFile(e.target.files?.[0] ?? null)}
-              className="mt-1 block w-full text-xs text-muted file:mr-3 file:rounded-md file:border file:border-border file:bg-subtle file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-foreground"
-            />
+            <span className="block text-xs font-medium text-muted">
+              Fotos del producto (JPG, PNG, WEBP)
+            </span>
+            <div className="mt-1 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setCameraTarget({ mode: "new-product" })}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-border bg-subtle px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-background"
+              >
+                Usar cámara
+              </button>
+              <label className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-subtle">
+                Elegir de galería
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  multiple
+                  onChange={handleNewProductGalleryChange}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+
+            {stagedPhotos.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {stagedPhotos.map((photo, idx) => (
+                  <div
+                    key={photo.id}
+                    className="relative h-16 w-16 overflow-hidden rounded-md border border-border bg-subtle"
+                  >
+                    <Image
+                      src={photo.previewUrl}
+                      alt={`Foto seleccionada ${idx + 1}`}
+                      fill
+                      unoptimized
+                      className="object-cover"
+                      sizes="64px"
+                    />
+                    {idx === 0 && (
+                      <span className="absolute bottom-0 inset-x-0 bg-black/65 py-0.5 text-center text-[9px] font-semibold text-white">
+                        Principal
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveStagedPhoto(photo.id)}
+                      aria-label={`Quitar foto ${idx + 1}`}
+                      className="absolute top-0.5 right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/75 text-xs font-bold text-white hover:bg-red-600"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
@@ -402,6 +593,8 @@ export function AdminCatalogTab() {
         ) : (
           products.map((product) => {
             const thumb = product.images?.[0];
+            const imageCount = product.images?.length ?? 0;
+            const isUploadingThis = uploadingProductId === product.id;
             return (
               <article
                 key={product.id}
@@ -409,13 +602,20 @@ export function AdminCatalogTab() {
               >
                 <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-md border border-border bg-subtle">
                   {thumb ? (
-                    <Image
-                      src={resolveAssetUrl(thumb.url)}
-                      alt={product.name}
-                      fill
-                      unoptimized
-                      className="object-cover"
-                    />
+                    <>
+                      <Image
+                        src={resolveAssetUrl(thumb.url)}
+                        alt={product.name}
+                        fill
+                        unoptimized
+                        className="object-cover"
+                      />
+                      {imageCount > 1 && (
+                        <span className="absolute right-1 bottom-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                          {imageCount} fotos
+                        </span>
+                      )}
+                    </>
                   ) : (
                     <div className="flex h-full items-center justify-center text-[11px] text-muted">
                       Sin foto
@@ -435,17 +635,32 @@ export function AdminCatalogTab() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <label className="cursor-pointer rounded border border-border px-2.5 py-1 text-xs hover:bg-subtle">
-                        Subir foto
+                      <button
+                        type="button"
+                        disabled={isUploadingThis}
+                        onClick={() =>
+                          setCameraTarget({ mode: "existing-product", product })
+                        }
+                        className="rounded border border-border px-2.5 py-1 text-xs hover:bg-subtle disabled:opacity-50"
+                      >
+                        {isUploadingThis ? "Subiendo..." : "Cámara"}
+                      </button>
+                      <label
+                        className={`rounded border border-border px-2.5 py-1 text-xs hover:bg-subtle ${
+                          isUploadingThis
+                            ? "pointer-events-none opacity-50"
+                            : "cursor-pointer"
+                        }`}
+                      >
+                        {isUploadingThis ? "Subiendo..." : "Galería"}
                         <input
                           type="file"
                           accept="image/jpeg,image/png,image/webp"
+                          multiple
+                          disabled={isUploadingThis}
                           className="sr-only"
                           onChange={(e) =>
-                            void handleAttachPhoto(
-                              product,
-                              e.target.files?.[0] ?? null,
-                            )
+                            handleExistingProductGalleryChange(product, e)
                           }
                         />
                       </label>
@@ -485,6 +700,18 @@ export function AdminCatalogTab() {
           })
         )}
       </div>
+      {cameraTarget && (
+        <CameraCaptureDialog
+          title={
+            cameraTarget.mode === "new-product"
+              ? "Fotos para nuevo producto"
+              : `Fotos para ${cameraTarget.product.name}`
+          }
+          saving={savingCameraPhotos}
+          onConfirm={handleCameraConfirm}
+          onClose={() => setCameraTarget(null)}
+        />
+      )}
     </section>
   );
 }
