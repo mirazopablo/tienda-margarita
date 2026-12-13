@@ -1,20 +1,44 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
+import { useRef, useState, type TouchEvent } from "react";
 import { storeConfig } from "@/config/store.config";
 import { resolveAssetUrl } from "@/services/api";
-import { formatPriceCents, type Product, type ProductVariant } from "@/types/store";
+import {
+  formatPriceCents,
+  type Product,
+  type ProductImage,
+  type ProductVariant,
+} from "@/types/store";
 
 interface ProductCardProps {
   product: Product;
   categoryName: string;
   priority?: boolean;
   onAddToCart: (product: Product, variant: ProductVariant) => void;
+  onOpenGallery?: (
+    images: ProductImage[],
+    startIndex: number,
+    productName: string,
+  ) => void;
 }
+
+const SWIPE_THRESHOLD_PX = 36;
 
 function formatVariantLabel(attributes: Record<string, string>): string {
   return Object.values(attributes).join(" · ");
+}
+
+function getOrderedImages(images?: ProductImage[]): ProductImage[] {
+  if (!images || images.length === 0) return [];
+  return [...images]
+    .filter((img) => Boolean(img.url?.trim()))
+    .sort((a, b) => {
+      const primaryDiff =
+        Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary));
+      if (primaryDiff !== 0) return primaryDiff;
+      return a.sort_order - b.sort_order;
+    });
 }
 
 export function ProductCard({
@@ -22,17 +46,28 @@ export function ProductCard({
   categoryName,
   priority = false,
   onAddToCart,
+  onOpenGallery,
 }: ProductCardProps) {
   const variants = product.variants ?? [];
   const defaultVariant =
     variants.find((v) => v.stock > 0) ?? variants[0] ?? null;
   const [selectedId, setSelectedId] = useState<string>(defaultVariant?.id ?? "");
   const [justAdded, setJustAdded] = useState(false);
-  const [imageFailed, setImageFailed] = useState(false);
+  const [activeImageIndex, setActiveImageIndex] = useState(0);
+  const [failedImageIds, setFailedImageIds] = useState<Record<string, boolean>>({});
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const didSwipeRef = useRef(false);
 
   const activeVariant =
     variants.find((v) => v.id === selectedId) ?? defaultVariant;
-  const primaryImage = product.images?.[0];
+  const images = getOrderedImages(product.images);
+  const safeImageIndex =
+    images.length > 0 ? Math.min(activeImageIndex, images.length - 1) : 0;
+  const currentImage = images[safeImageIndex] ?? null;
+  const currentImageFailed = currentImage
+    ? Boolean(failedImageIds[currentImage.id])
+    : false;
+  const hasMultipleImages = images.length > 1;
 
   if (!activeVariant) {
     return null;
@@ -47,23 +82,115 @@ export function ProductCard({
     window.setTimeout(() => setJustAdded(false), 1200);
   }
 
+  function handlePrevImage() {
+    if (!hasMultipleImages) return;
+    setActiveImageIndex((prev) => (prev - 1 + images.length) % images.length);
+  }
+
+  function handleNextImage() {
+    if (!hasMultipleImages) return;
+    setActiveImageIndex((prev) => (prev + 1) % images.length);
+  }
+
+  function handleTouchStart(e: TouchEvent<HTMLDivElement>) {
+    didSwipeRef.current = false;
+    if (!hasMultipleImages || e.touches.length !== 1) {
+      touchStartRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  }
+
+  function handleTouchEnd(e: TouchEvent<HTMLDivElement>) {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || !hasMultipleImages || e.changedTouches.length !== 1) return;
+
+    const touch = e.changedTouches[0];
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+
+    if (
+      Math.abs(deltaX) > SWIPE_THRESHOLD_PX &&
+      Math.abs(deltaX) > Math.abs(deltaY) * 1.2
+    ) {
+      didSwipeRef.current = true;
+      if (deltaX < 0) {
+        handleNextImage();
+      } else {
+        handlePrevImage();
+      }
+    }
+  }
+
+  function handleOpenFullscreen() {
+    if (didSwipeRef.current) {
+      didSwipeRef.current = false;
+      return;
+    }
+    if (images.length === 0 || currentImageFailed) return;
+    onOpenGallery?.(images, safeImageIndex, product.name);
+  }
+
   return (
     <article className="flex flex-col overflow-hidden rounded-theme border border-border bg-surface shadow-xs transition-shadow hover:shadow-md">
-      <div className="relative flex aspect-4/3 items-center justify-center overflow-hidden bg-subtle/70">
-        <span className="absolute top-3 left-3 z-10 rounded-full border border-border bg-surface/90 px-3 py-1 text-xs font-medium text-foreground">
+      <div
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        className="group relative flex aspect-4/3 items-center justify-center overflow-hidden bg-subtle/70"
+      >
+        <span className="pointer-events-none absolute top-3 left-3 z-10 rounded-full border border-border bg-surface/90 px-3 py-1 text-xs font-medium text-foreground">
           {categoryName}
         </span>
 
-        {primaryImage && !imageFailed ? (
-          <Image
-            src={resolveAssetUrl(primaryImage.url)}
-            alt={primaryImage.alt_text || product.name}
-            fill
-            unoptimized
-            loading={priority ? "eager" : "lazy"}
-            onError={() => setImageFailed(true)}
-            className="object-cover"
-          />
+        {hasMultipleImages && (
+          <span className="pointer-events-none absolute top-3 right-3 z-10 rounded-full bg-black/65 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-xs">
+            {safeImageIndex + 1}/{images.length}
+          </span>
+        )}
+
+        {currentImage && !currentImageFailed ? (
+          <button
+            type="button"
+            onClick={handleOpenFullscreen}
+            aria-label={`Ampliar imagen de ${product.name}`}
+            className="relative h-full w-full cursor-zoom-in focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary"
+          >
+            <Image
+              src={resolveAssetUrl(currentImage.url)}
+              alt={currentImage.alt_text || product.name}
+              fill
+              unoptimized
+              loading={priority && safeImageIndex === 0 ? "eager" : "lazy"}
+              onError={() =>
+                setFailedImageIds((prev) => ({
+                  ...prev,
+                  [currentImage.id]: true,
+                }))
+              }
+              className="object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+            />
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute right-2.5 bottom-2.5 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-xs transition-opacity sm:opacity-80 sm:group-hover:opacity-100"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                className="h-4 w-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M15 3h6v6" />
+                <path d="M9 21H3v-6" />
+                <path d="m21 3-7 7" />
+                <path d="m3 21 7-7" />
+              </svg>
+            </span>
+          </button>
         ) : (
           <div className="flex flex-col items-center gap-2 p-6 text-secondary/80">
             <svg
@@ -81,6 +208,79 @@ export function ProductCard({
               {activeVariant.sku}
             </span>
           </div>
+        )}
+
+        {hasMultipleImages && (
+          <>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handlePrevImage();
+              }}
+              aria-label={`Imagen anterior de ${product.name}`}
+              className="absolute left-2 top-1/2 z-10 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-xs transition-colors hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="h-4 w-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleNextImage();
+              }}
+              aria-label={`Imagen siguiente de ${product.name}`}
+              className="absolute right-2 top-1/2 z-10 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-xs transition-colors hover:bg-black/75 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="h-4 w-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="m9 18 6-6-6-6" />
+              </svg>
+            </button>
+
+            <div className="absolute inset-x-12 bottom-2.5 z-10 flex items-center justify-center gap-1.5">
+              {images.map((img, idx) => {
+                const isActive = idx === safeImageIndex;
+                return (
+                  <button
+                    key={img.id}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveImageIndex(idx);
+                    }}
+                    aria-label={`Ir a imagen ${idx + 1} de ${images.length}`}
+                    aria-current={isActive ? "true" : undefined}
+                    className={`h-2 rounded-full transition-all ${
+                      isActive
+                        ? "w-5 bg-white shadow-xs"
+                        : "w-2 bg-white/60 hover:bg-white/90"
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          </>
         )}
       </div>
 
