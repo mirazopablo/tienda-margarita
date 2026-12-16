@@ -56,6 +56,7 @@ func main() {
 	orderRepo := repository.NewOrderRepository(pool)
 	authRepo := repository.NewAuthRepository(pool)
 	pushRepo := repository.NewPushTokenRepository(pool)
+	reviewRepo := repository.NewReviewRepository(pool)
 
 	tgNotifier := notify.NewTelegramNotifier(cfg.TelegramBotToken, cfg.TelegramChatID)
 	if tgNotifier.Enabled() {
@@ -77,6 +78,7 @@ func main() {
 	})
 	catalogAdminHandler := handler.NewCatalogAdminHandler(catalogAdminRepo, store)
 	orderHandler := handler.NewOrderHandler(orderRepo, store, dispatcher)
+	reviewHandler := handler.NewReviewHandler(reviewRepo, dispatcher, cfg.StorefrontURL)
 	adminHandler := handler.NewAdminHandler(
 		orderRepo,
 		authRepo,
@@ -118,6 +120,12 @@ func main() {
 	mux.HandleFunc("GET /api/v1/orders/{orderNumber}", orderHandler.GetPublicOrder)
 	mux.HandleFunc("POST /api/v1/orders/{orderNumber}/receipt", orderHandler.UploadReceipt)
 
+	// Public verified review endpoints (passwordless)
+	mux.HandleFunc("GET /api/v1/reviews", reviewHandler.ListPublicReviews)
+	mux.HandleFunc("GET /api/v1/reviews/invite/{token}", reviewHandler.GetInvite)
+	mux.HandleFunc("POST /api/v1/reviews/invite/{token}", reviewHandler.SubmitInviteReviews)
+	mux.HandleFunc("POST /api/v1/reviews/verify-order", reviewHandler.VerifyOrder)
+
 	// Admin auth (public login/refresh/logout)
 	mux.HandleFunc("POST /api/v1/admin/auth/login", adminHandler.Login)
 	mux.HandleFunc("POST /api/v1/admin/auth/refresh", adminHandler.Refresh)
@@ -129,6 +137,10 @@ func main() {
 	adminMux.HandleFunc("GET /api/v1/admin/orders", adminHandler.ListOrders)
 	adminMux.HandleFunc("POST /api/v1/admin/orders/express", adminHandler.CreateExpressOrder)
 	adminMux.HandleFunc("PATCH /api/v1/admin/orders/{id}/status", adminHandler.UpdateOrderStatus)
+	adminMux.HandleFunc("POST /api/v1/admin/orders/{id}/review-invite", reviewHandler.CreateOrderReviewInvite)
+	adminMux.HandleFunc("GET /api/v1/admin/reviews", reviewHandler.ListAdminReviews)
+	adminMux.HandleFunc("PATCH /api/v1/admin/reviews/{id}/reply", reviewHandler.ReplyToReview)
+	adminMux.HandleFunc("PATCH /api/v1/admin/reviews/{id}/visibility", auth.RequireAdminOnly(reviewHandler.UpdateReviewVisibility))
 	adminMux.HandleFunc("GET /api/v1/admin/dashboard/today", adminHandler.GetTodayDashboard)
 	adminMux.HandleFunc("PUT /api/v1/admin/store/settings", auth.RequireAdminOnly(adminHandler.UpdateStoreSettings))
 	adminMux.HandleFunc("PUT /api/v1/admin/store/branding", auth.RequireAdminOnly(adminHandler.UpdateStoreBranding))

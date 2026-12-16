@@ -9,18 +9,21 @@ import type {
   Product,
   ProductImage,
   ProductVariant,
+  PublicReviewsResponse,
   StoreBranding,
   StoreSettings,
 } from "@/types/store";
 import { CartDialog, type CartItem } from "./CartDialog";
 import { ImageLightboxDialog } from "./ImageLightboxDialog";
 import { ProductCard } from "./ProductCard";
+import { StoreReviewsSection } from "./StoreReviewsSection";
 
 interface StorefrontShellProps {
   categories: Category[];
   products: Product[];
   storeSettings?: StoreSettings | null;
   branding?: StoreBranding | null;
+  initialReviews?: PublicReviewsResponse | null;
 }
 
 const CART_STORAGE_KEY = "tiendas_multiples_demo_cart";
@@ -75,6 +78,7 @@ export function StorefrontShell({
   products,
   storeSettings,
   branding,
+  initialReviews = null,
 }: StorefrontShellProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -204,6 +208,9 @@ export function StorefrontShell({
           <nav className="hidden items-center gap-6 text-sm text-muted sm:flex">
             <a href="#catalog" className="hover:text-foreground transition-colors">
               Catálogo
+            </a>
+            <a href="#reviews" className="hover:text-foreground transition-colors">
+              Reseñas
             </a>
             <a href="#how-it-works" className="hover:text-foreground transition-colors">
               Cómo comprar
@@ -383,6 +390,12 @@ export function StorefrontShell({
             </div>
           )}
         </section>
+
+        {/* Verified Store Reviews */}
+        <StoreReviewsSection
+          initialData={initialReviews}
+          storeName={resolvedStoreName}
+        />
 
         {/* How it works */}
         <section
