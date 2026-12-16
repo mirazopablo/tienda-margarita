@@ -5,8 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { AdminCatalogTab } from "@/components/AdminCatalogTab";
+import { AdminReviewsTab } from "@/components/AdminReviewsTab";
 import { storeConfig } from "@/config/store.config";
 import {
+  adminCreateOrderReviewInvite,
   adminGetMe,
   adminListOrders,
   adminLogout,
@@ -24,6 +26,7 @@ import {
   type AdminUser,
   type Order,
   type OrderStatus,
+  type ReviewInviteLinkResponse,
   type StoreBranding,
   type StoreSettings,
 } from "@/types/store";
@@ -91,15 +94,24 @@ export default function AdminDashboardPage() {
   const router = useRouter();
   const [user, setUser] = useState<AdminUser | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
-  const [activeTab, setActiveTab] = useState<"orders" | "catalog" | "settings">(
-    "orders",
-  );
+  const [activeTab, setActiveTab] = useState<
+    "orders" | "catalog" | "reviews" | "settings"
+  >("orders");
 
   const [orders, setOrders] = useState<Order[]>([]);
   const [statusFilter, setStatusFilter] = useState("all");
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
   const [orderError, setOrderError] = useState<string | null>(null);
+  const [creatingInviteOrderId, setCreatingInviteOrderId] = useState<
+    string | null
+  >(null);
+  const [reviewInvites, setReviewInvites] = useState<
+    Record<string, ReviewInviteLinkResponse>
+  >({});
+  const [copiedInviteOrderId, setCopiedInviteOrderId] = useState<string | null>(
+    null,
+  );
 
   const [fairModeActive, setFairModeActive] = useState(false);
   const [fairModeMessage, setFairModeMessage] = useState("");
@@ -205,6 +217,38 @@ export default function AdminDashboardPage() {
       );
     } finally {
       setUpdatingOrderId(null);
+    }
+  }
+
+  async function handleGenerateReviewInvite(orderId: string) {
+    setCreatingInviteOrderId(orderId);
+    setOrderError(null);
+    try {
+      const invite = await adminCreateOrderReviewInvite(orderId);
+      setReviewInvites((prev) => ({ ...prev, [orderId]: invite }));
+    } catch (err) {
+      setOrderError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo generar el enlace de reseña.",
+      );
+    } finally {
+      setCreatingInviteOrderId(null);
+    }
+  }
+
+  async function handleCopyReviewLink(orderId: string, reviewUrl: string) {
+    const fullUrl = reviewUrl.startsWith("http")
+      ? reviewUrl
+      : `${window.location.origin}${reviewUrl}`;
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      setCopiedInviteOrderId(orderId);
+      setTimeout(() => {
+        setCopiedInviteOrderId((cur) => (cur === orderId ? null : cur));
+      }, 2500);
+    } catch {
+      // Ignore clipboard permission errors.
     }
   }
 
@@ -340,6 +384,17 @@ export default function AdminDashboardPage() {
             }`}
           >
             Catálogo
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("reviews")}
+            className={`shrink-0 rounded-theme px-4 py-2 text-xs font-semibold sm:text-sm ${
+              activeTab === "reviews"
+                ? "bg-primary text-primary-foreground"
+                : "bg-surface text-foreground border border-border hover:bg-subtle"
+            }`}
+          >
+            Reseñas
           </button>
           <button
             type="button"
@@ -576,6 +631,57 @@ export default function AdminDashboardPage() {
                             </a>
                           );
                         })()}
+                        {(order.status === "paid" ||
+                          order.status === "preparing" ||
+                          order.status === "ready_for_pickup" ||
+                          order.status === "shipped") &&
+                          (() => {
+                            const invite = reviewInvites[order.id];
+                            if (!invite) {
+                              return (
+                                <button
+                                  type="button"
+                                  disabled={creatingInviteOrderId === order.id}
+                                  onClick={() =>
+                                    void handleGenerateReviewInvite(order.id)
+                                  }
+                                  className="rounded-md border border-accent/60 bg-accent-soft/70 px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-accent-soft disabled:opacity-50"
+                                >
+                                  {creatingInviteOrderId === order.id
+                                    ? "Generando link..."
+                                    : "Pedir reseña ★"}
+                                </button>
+                              );
+                            }
+                            return (
+                              <>
+                                {invite.whatsapp_url && (
+                                  <a
+                                    href={invite.whatsapp_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="rounded-md bg-accent px-3.5 py-2 text-xs font-semibold text-foreground hover:opacity-90"
+                                  >
+                                    Enviar reseña por WhatsApp
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleCopyReviewLink(
+                                      order.id,
+                                      invite.review_url,
+                                    )
+                                  }
+                                  className="rounded-md border border-border bg-background px-3 py-2 text-xs font-medium text-foreground hover:bg-subtle"
+                                >
+                                  {copiedInviteOrderId === order.id
+                                    ? "¡Link copiado!"
+                                    : "Copiar link reseña"}
+                                </button>
+                              </>
+                            );
+                          })()}
                       </div>
                     </div>
 
@@ -630,6 +736,8 @@ export default function AdminDashboardPage() {
         )}
 
         {activeTab === "catalog" && <AdminCatalogTab />}
+
+        {activeTab === "reviews" && <AdminReviewsTab userRole={user.role} />}
 
         {activeTab === "settings" && (
           <div className="mt-6 space-y-6">
