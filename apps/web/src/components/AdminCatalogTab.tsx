@@ -23,7 +23,22 @@ import {
   adminUploadImage,
   resolveAssetUrl,
 } from "@/services/api";
-import type { Category, Product, ProductVariant } from "@/types/store";
+import {
+  calculateMarkupFromPrice,
+  calculatePriceFromMarkup,
+  centsToPesosInput,
+  computePricingSummary,
+  formatMarkupPercent,
+  parseMarkupPercent,
+  parsePesosToCents,
+  type PricingMode,
+} from "@/lib/pricing";
+import {
+  formatPriceCents,
+  type Category,
+  type Product,
+  type ProductVariant,
+} from "@/types/store";
 import { CameraCaptureDialog } from "./CameraCaptureDialog";
 
 interface StagedPhoto {
@@ -51,18 +66,86 @@ function VariantRow({
   variant: ProductVariant;
   onSaved: () => Promise<void>;
 }) {
-  const [pricePesos, setPricePesos] = useState(
-    String(Math.round(variant.price_cents / 100)),
+  const [pricingMode, setPricingMode] = useState<PricingMode>("direct");
+  const [costPesos, setCostPesos] = useState(
+    centsToPesosInput(variant.cost_cents),
   );
+  const [pricePesos, setPricePesos] = useState(
+    centsToPesosInput(variant.price_cents),
+  );
+  const [markupInput, setMarkupInput] = useState(() => {
+    const pct = calculateMarkupFromPrice(
+      variant.cost_cents,
+      variant.price_cents,
+    );
+    return pct == null ? "" : String(pct);
+  });
   const [stock, setStock] = useState(String(variant.stock));
   const [saving, setSaving] = useState(false);
+
+  function handleCostChange(nextCost: string) {
+    setCostPesos(nextCost);
+    const nextCostCents = parsePesosToCents(nextCost);
+    if (pricingMode === "markup") {
+      const pct = parseMarkupPercent(markupInput);
+      if (nextCostCents != null && pct != null) {
+        const computed = calculatePriceFromMarkup(nextCostCents, pct);
+        setPricePesos(centsToPesosInput(computed));
+      }
+    } else {
+      const currentPriceCents = parsePesosToCents(pricePesos);
+      if (currentPriceCents != null) {
+        const pct = calculateMarkupFromPrice(nextCostCents, currentPriceCents);
+        setMarkupInput(pct == null ? "" : String(pct));
+      }
+    }
+  }
+
+  function handleMarkupChange(nextMarkup: string) {
+    setMarkupInput(nextMarkup);
+    const nextCostCents = parsePesosToCents(costPesos);
+    const pct = parseMarkupPercent(nextMarkup);
+    if (nextCostCents != null && pct != null) {
+      const computed = calculatePriceFromMarkup(nextCostCents, pct);
+      setPricePesos(centsToPesosInput(computed));
+    }
+  }
+
+  function handlePriceChange(nextPrice: string) {
+    setPricePesos(nextPrice);
+    const nextPriceCents = parsePesosToCents(nextPrice);
+    const nextCostCents = parsePesosToCents(costPesos);
+    if (nextPriceCents != null) {
+      const pct = calculateMarkupFromPrice(nextCostCents, nextPriceCents);
+      setMarkupInput(pct == null ? "" : String(pct));
+    }
+  }
+
+  function handleModeChange(nextMode: PricingMode) {
+    setPricingMode(nextMode);
+    if (nextMode === "markup") {
+      const nextCostCents = parsePesosToCents(costPesos);
+      const currentPriceCents = parsePesosToCents(pricePesos);
+      if (nextCostCents != null && currentPriceCents != null) {
+        const pct = calculateMarkupFromPrice(nextCostCents, currentPriceCents);
+        if (pct != null) {
+          setMarkupInput(String(pct));
+        }
+      }
+    }
+  }
+
+  const parsedCostCents = parsePesosToCents(costPesos);
+  const parsedPriceCents = parsePesosToCents(pricePesos) ?? 0;
+  const summary = computePricingSummary(parsedCostCents, parsedPriceCents);
 
   async function handleSave() {
     setSaving(true);
     try {
       await adminUpdateVariant(variant.id, {
-        price_cents: Math.max(0, Math.round(Number(pricePesos) * 100)),
-        stock: Math.max(0, Math.round(Number(stock))),
+        price_cents: parsedPriceCents,
+        cost_cents: parsedCostCents,
+        stock: Math.max(0, Math.round(Number(stock) || 0)),
         is_active: variant.is_active,
       });
       await onSaved();
@@ -72,44 +155,129 @@ function VariantRow({
   }
 
   return (
-    <div className="flex flex-col gap-2 rounded-md border border-border bg-background px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between">
-      <div className="min-w-0 flex-1">
-        <span className="font-semibold text-foreground">
-          {Object.values(variant.attributes).join(" · ") || variant.sku}
-        </span>
-        <span className="ml-2 text-muted">({variant.sku})</span>
+    <div className="flex flex-col gap-2 rounded-md border border-border bg-background px-3 py-2.5 text-xs">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0 flex-1">
+          <span className="font-semibold text-foreground">
+            {Object.values(variant.attributes).join(" · ") || variant.sku}
+          </span>
+          <span className="ml-2 text-muted">({variant.sku})</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="Modo de cálculo de precio"
+            className="inline-flex rounded border border-border bg-surface p-0.5 text-[11px]"
+          >
+            <button
+              type="button"
+              aria-pressed={pricingMode === "markup"}
+              onClick={() => handleModeChange("markup")}
+              className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                pricingMode === "markup"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              %
+            </button>
+            <button
+              type="button"
+              aria-pressed={pricingMode === "direct"}
+              onClick={() => handleModeChange("direct")}
+              className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                pricingMode === "direct"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              $
+            </button>
+          </div>
+
+          <label className="flex items-center gap-1 text-muted">
+            Costo $
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="any"
+              placeholder="—"
+              value={costPesos}
+              onChange={(e) => handleCostChange(e.target.value)}
+              className="w-24 rounded border border-border bg-surface px-2 py-1.5 text-base tabular-nums text-foreground sm:py-1 sm:text-xs"
+            />
+          </label>
+
+          {pricingMode === "markup" && (
+            <label className="flex items-center gap-1 text-muted">
+              %
+              <input
+                type="number"
+                inputMode="decimal"
+                step="any"
+                placeholder="50"
+                value={markupInput}
+                onChange={(e) => handleMarkupChange(e.target.value)}
+                className="w-20 rounded border border-border bg-surface px-2 py-1.5 text-base tabular-nums text-foreground sm:py-1 sm:text-xs"
+              />
+            </label>
+          )}
+
+          <label className="flex items-center gap-1 text-muted">
+            Venta $
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="any"
+              readOnly={pricingMode === "markup" && parsedCostCents != null}
+              value={pricePesos}
+              onChange={(e) => handlePriceChange(e.target.value)}
+              className={`w-24 rounded border border-border px-2 py-1.5 text-base tabular-nums text-foreground sm:py-1 sm:text-xs ${
+                pricingMode === "markup" && parsedCostCents != null
+                  ? "bg-subtle text-muted"
+                  : "bg-surface"
+              }`}
+            />
+          </label>
+
+          <label className="flex items-center gap-1 text-muted">
+            Stock
+            <input
+              type="number"
+              min="0"
+              value={stock}
+              onChange={(e) => setStock(e.target.value)}
+              className="w-16 rounded border border-border bg-surface px-2 py-1.5 text-base tabular-nums text-foreground sm:py-1 sm:text-xs"
+            />
+          </label>
+
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleSave}
+            className="min-h-8 rounded bg-primary px-3 py-1.5 font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
+          >
+            {saving ? "..." : "Guardar"}
+          </button>
+        </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-1 text-muted">
-          $
-          <input
-            type="number"
-            min="0"
-            value={pricePesos}
-            onChange={(e) => setPricePesos(e.target.value)}
-            className="w-24 rounded border border-border bg-surface px-2 py-1.5 text-base text-foreground sm:py-1 sm:text-xs"
-          />
-        </label>
-        <label className="flex items-center gap-1 text-muted">
-          Stock
-          <input
-            type="number"
-            min="0"
-            value={stock}
-            onChange={(e) => setStock(e.target.value)}
-            className="w-16 rounded border border-border bg-surface px-2 py-1.5 text-base text-foreground sm:py-1 sm:text-xs"
-          />
-        </label>
-        <button
-          type="button"
-          disabled={saving}
-          onClick={handleSave}
-          className="min-h-8 rounded bg-primary px-3 py-1.5 font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
-        >
-          {saving ? "..." : "Guardar"}
-        </button>
-      </div>
+      {summary.profitCents != null && (
+        <div className="flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
+          <span
+            className={`font-medium ${
+              summary.isLoss ? "text-red-700" : "text-emerald-700"
+            }`}
+          >
+            {summary.isLoss ? "Pérdida" : "Ganancia"}:{" "}
+            {formatPriceCents(summary.profitCents)} (
+            {formatMarkupPercent(summary.markupPercent)})
+          </span>
+        </div>
+      )}
     </div>
   );
 }
@@ -126,6 +294,9 @@ export function AdminCatalogTab() {
   const [name, setName] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [description, setDescription] = useState("");
+  const [pricingMode, setPricingMode] = useState<PricingMode>("markup");
+  const [costPesos, setCostPesos] = useState("");
+  const [markupInput, setMarkupInput] = useState("50");
   const [pricePesos, setPricePesos] = useState("");
   const [stock, setStock] = useState("10");
   const [presentation, setPresentation] = useState("Estándar");
@@ -236,9 +407,76 @@ export function AdminCatalogTab() {
     setStagedPhotos([]);
   }
 
+  function handleNewCostChange(nextCost: string) {
+    setCostPesos(nextCost);
+    const nextCostCents = parsePesosToCents(nextCost);
+    if (pricingMode === "markup") {
+      const pct = parseMarkupPercent(markupInput);
+      if (nextCostCents != null && pct != null) {
+        setPricePesos(
+          centsToPesosInput(calculatePriceFromMarkup(nextCostCents, pct)),
+        );
+      }
+    } else {
+      const currentPriceCents = parsePesosToCents(pricePesos);
+      if (currentPriceCents != null) {
+        const pct = calculateMarkupFromPrice(nextCostCents, currentPriceCents);
+        setMarkupInput(pct == null ? "" : String(pct));
+      }
+    }
+  }
+
+  function handleNewMarkupChange(nextMarkup: string) {
+    setMarkupInput(nextMarkup);
+    const nextCostCents = parsePesosToCents(costPesos);
+    const pct = parseMarkupPercent(nextMarkup);
+    if (nextCostCents != null && pct != null) {
+      setPricePesos(
+        centsToPesosInput(calculatePriceFromMarkup(nextCostCents, pct)),
+      );
+    }
+  }
+
+  function handleNewPriceChange(nextPrice: string) {
+    setPricePesos(nextPrice);
+    const nextPriceCents = parsePesosToCents(nextPrice);
+    const nextCostCents = parsePesosToCents(costPesos);
+    if (nextPriceCents != null) {
+      const pct = calculateMarkupFromPrice(nextCostCents, nextPriceCents);
+      setMarkupInput(pct == null ? "" : String(pct));
+    }
+  }
+
+  function handleNewPricingModeChange(nextMode: PricingMode) {
+    setPricingMode(nextMode);
+    if (nextMode === "markup") {
+      const nextCostCents = parsePesosToCents(costPesos);
+      const pct = parseMarkupPercent(markupInput);
+      if (nextCostCents != null && pct != null) {
+        setPricePesos(
+          centsToPesosInput(calculatePriceFromMarkup(nextCostCents, pct)),
+        );
+      }
+    } else {
+      const nextCostCents = parsePesosToCents(costPesos);
+      const currentPriceCents = parsePesosToCents(pricePesos);
+      if (currentPriceCents != null) {
+        const pct = calculateMarkupFromPrice(nextCostCents, currentPriceCents);
+        setMarkupInput(pct == null ? "" : String(pct));
+      }
+    }
+  }
+
+  const newCostCents = parsePesosToCents(costPesos);
+  const newPriceCents = parsePesosToCents(pricePesos);
+  const newPricingSummary =
+    newPriceCents != null
+      ? computePricingSummary(newCostCents, newPriceCents)
+      : null;
+
   async function handleCreateProduct(e: FormEvent) {
     e.preventDefault();
-    if (!name.trim() || !pricePesos) return;
+    if (!name.trim() || newPriceCents == null) return;
     setCreatingProduct(true);
     setErrorMsg("");
 
@@ -255,7 +493,8 @@ export function AdminCatalogTab() {
         name: trimmedName,
         description: description.trim(),
         sku: "",
-        price_cents: Math.max(0, Math.round(Number(pricePesos) * 100)),
+        price_cents: newPriceCents,
+        cost_cents: newCostCents,
         stock: Math.max(0, Math.round(Number(stock) || 0)),
         attributes: { presentacion: presentation.trim() || "Estándar" },
         image_url: uploadedUrls[0] ?? "",
@@ -274,6 +513,8 @@ export function AdminCatalogTab() {
 
       setName("");
       setDescription("");
+      setCostPesos("");
+      setMarkupInput("50");
       setPricePesos("");
       setStock("10");
       setPresentation("Estándar");
@@ -460,21 +701,122 @@ export function AdminCatalogTab() {
           </div>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div>
-            <label className="block text-xs font-medium text-muted">
-              Precio (en pesos) *
-            </label>
-            <input
-              type="number"
-              required
-              min="0"
-              value={pricePesos}
-              onChange={(e) => setPricePesos(e.target.value)}
-              placeholder="Ej. 8500"
-              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-            />
+        {/* Pricing calculator */}
+        <div className="space-y-3 rounded-md border border-border bg-background p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-foreground">
+              Calculadora de precio de venta
+            </span>
+            <div
+              role="group"
+              aria-label="Modo de cálculo de ganancia"
+              className="inline-flex rounded-md border border-border bg-surface p-0.5 text-xs"
+            >
+              <button
+                type="button"
+                aria-pressed={pricingMode === "markup"}
+                onClick={() => handleNewPricingModeChange("markup")}
+                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                  pricingMode === "markup"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted hover:text-foreground"
+                }`}
+              >
+                Porcentaje (%)
+              </button>
+              <button
+                type="button"
+                aria-pressed={pricingMode === "direct"}
+                onClick={() => handleNewPricingModeChange("direct")}
+                className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                  pricingMode === "direct"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted hover:text-foreground"
+                }`}
+              >
+                Directo ($)
+              </button>
+            </div>
           </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <label className="block text-xs font-medium text-muted">
+                Costo (en pesos, opcional)
+              </label>
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                value={costPesos}
+                onChange={(e) => handleNewCostChange(e.target.value)}
+                placeholder="Ej. 5000"
+                className="mt-1 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm tabular-nums"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-muted">
+                {pricingMode === "markup"
+                  ? "Recargo sobre costo (%)"
+                  : "Recargo calculado (%)"}
+              </label>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="any"
+                readOnly={pricingMode === "direct"}
+                value={markupInput}
+                onChange={(e) => handleNewMarkupChange(e.target.value)}
+                placeholder={pricingMode === "markup" ? "Ej. 50" : "—"}
+                className={`mt-1 w-full rounded-md border border-border px-3 py-2 text-sm tabular-nums ${
+                  pricingMode === "direct"
+                    ? "bg-subtle text-muted"
+                    : "bg-surface"
+                }`}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-muted">
+                Precio de venta (en pesos) *
+              </label>
+              <input
+                type="number"
+                inputMode="decimal"
+                required
+                min="0"
+                step="any"
+                readOnly={pricingMode === "markup" && newCostCents != null}
+                value={pricePesos}
+                onChange={(e) => handleNewPriceChange(e.target.value)}
+                placeholder="Ej. 8500"
+                className={`mt-1 w-full rounded-md border border-border px-3 py-2 text-sm tabular-nums ${
+                  pricingMode === "markup" && newCostCents != null
+                    ? "bg-subtle text-muted"
+                    : "bg-surface"
+                }`}
+              />
+            </div>
+          </div>
+
+          {newPricingSummary && newPricingSummary.profitCents != null && (
+            <p
+              className={`text-xs font-medium tabular-nums ${
+                newPricingSummary.isLoss ? "text-red-700" : "text-emerald-700"
+              }`}
+            >
+              {newPricingSummary.isLoss
+                ? "Atención — vendiendo por debajo del costo:"
+                : "Ganancia estimada por unidad:"}{" "}
+              {formatPriceCents(newPricingSummary.profitCents)} (
+              {formatMarkupPercent(newPricingSummary.markupPercent)})
+            </p>
+          )}
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="block text-xs font-medium text-muted">
               Stock inicial
@@ -484,7 +826,7 @@ export function AdminCatalogTab() {
               min="0"
               value={stock}
               onChange={(e) => setStock(e.target.value)}
-              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm tabular-nums"
             />
           </div>
           <div>
@@ -688,7 +1030,7 @@ export function AdminCatalogTab() {
                   <div className="space-y-2">
                     {product.variants?.map((variant) => (
                       <VariantRow
-                        key={variant.id}
+                        key={`${variant.id}-${variant.updated_at}`}
                         variant={variant}
                         onSaved={loadCatalog}
                       />
