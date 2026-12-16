@@ -2,8 +2,20 @@ import { Suspense } from "react";
 import { StorefrontShell } from "@/components/StorefrontShell";
 import { storeConfig } from "@/config/store.config";
 import { mockCategories, mockProducts } from "@/data/mock-catalog";
-import { getCategories, getProducts, getStoreBootstrap, getStoreSettings } from "@/services/api";
-import type { Category, Product, StoreBranding, StoreSettings } from "@/types/store";
+import {
+  getCategories,
+  getProducts,
+  getPublicReviews,
+  getStoreBootstrap,
+  getStoreSettings,
+} from "@/services/api";
+import type {
+  Category,
+  Product,
+  PublicReviewsResponse,
+  StoreBranding,
+  StoreSettings,
+} from "@/types/store";
 
 async function CatalogLoader() {
   if (storeConfig.useMockCatalog) {
@@ -20,18 +32,22 @@ async function CatalogLoader() {
   let products: Product[] = [];
   let storeSettings: StoreSettings | null = null;
   let branding: StoreBranding | null = null;
+  let initialReviews: PublicReviewsResponse | null = null;
 
   try {
-    const [apiCategories, apiProducts, apiSettings, apiBootstrap] = await Promise.all([
-      getCategories(),
-      getProducts(),
-      getStoreSettings(),
-      getStoreBootstrap().catch(() => null),
-    ]);
+    const [apiCategories, apiProducts, apiSettings, apiBootstrap, apiReviews] =
+      await Promise.all([
+        getCategories(),
+        getProducts(),
+        getStoreSettings(),
+        getStoreBootstrap().catch(() => null),
+        getPublicReviews({ scope: "store", limit: 6 }).catch(() => null),
+      ]);
     categories = apiCategories;
     products = apiProducts;
     storeSettings = apiSettings;
     branding = apiBootstrap?.branding ?? null;
+    initialReviews = apiReviews;
   } catch {
     // Keep empty state in production if the Go API is temporarily unreachable.
   }
@@ -42,6 +58,7 @@ async function CatalogLoader() {
       products={products}
       storeSettings={storeSettings}
       branding={branding}
+      initialReviews={initialReviews}
     />
   );
 }

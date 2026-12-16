@@ -144,6 +144,79 @@ export interface AdminUser {
   role: string;
 }
 
+export interface Review {
+  id: string;
+  order_id?: string;
+  order_number?: string;
+  product_id?: string | null;
+  product_name?: string;
+  rating: number;
+  comment: string;
+  author_display_name: string;
+  store_reply?: string;
+  store_replied_at?: string | null;
+  is_hidden?: boolean;
+  verified_purchase: boolean;
+  created_at: string;
+}
+
+export interface ReviewSummary {
+  average_rating: number;
+  total_count: number;
+  distribution: Record<string, number>;
+}
+
+export interface PublicReviewsResponse {
+  items: Review[];
+  total: number;
+  page: number;
+  limit: number;
+  has_more: boolean;
+  summary: ReviewSummary;
+}
+
+export interface ReviewInviteItem {
+  product_id: string;
+  product_name: string;
+  image_url?: string;
+  already_reviewed: boolean;
+}
+
+export interface ReviewInviteContext {
+  order_number: string;
+  store_name: string;
+  suggested_display_name: string;
+  store_review_submitted: boolean;
+  expires_at: string;
+  items: ReviewInviteItem[];
+}
+
+export interface SubmitReviewsPayload {
+  author_display_name?: string;
+  store_review?: {
+    rating: number;
+    comment: string;
+  };
+  product_reviews?: {
+    product_id: string;
+    rating: number;
+    comment: string;
+  }[];
+}
+
+export interface SubmitReviewsResult {
+  order_number: string;
+  author_display_name: string;
+  reviews: Review[];
+}
+
+export interface ReviewInviteLinkResponse {
+  token: string;
+  review_url: string;
+  whatsapp_url?: string;
+  expires_at: string;
+}
+
 export function formatPriceCents(
   cents: number,
   locale = "es-AR",
