@@ -61,6 +61,7 @@ export interface ProductVariant {
   product_id: string;
   sku: string;
   price_cents: number;
+  cost_cents?: number | null;
   stock: number;
   attributes: Record<string, string>;
   is_active: boolean;
@@ -98,6 +99,7 @@ export interface OrderItem {
   product_name_snapshot: string;
   variant_attributes_snapshot: Record<string, string>;
   unit_price_cents_snapshot: number;
+  unit_cost_cents_snapshot?: number | null;
   quantity: number;
   subtotal_cents: number;
 }

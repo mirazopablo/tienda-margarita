@@ -825,6 +825,7 @@ paths:
                 sku: { type: string }
                 barcode: { type: string, nullable: true }
                 price_cents: { type: integer, format: int64, minimum: 0 }
+                cost_cents: { type: integer, format: int64, minimum: 0, nullable: true }
                 stock: { type: integer, minimum: 0 }
                 min_stock: { type: integer, minimum: 0, default: 0 }
                 attributes: { type: object, additionalProperties: true }
@@ -902,6 +903,7 @@ paths:
                 sku: { type: string }
                 barcode: { type: string, nullable: true }
                 price_cents: { type: integer, format: int64, minimum: 0 }
+                cost_cents: { type: integer, format: int64, minimum: 0, nullable: true }
                 stock: { type: integer, minimum: 0 }
                 min_stock: { type: integer, minimum: 0, default: 0 }
                 attributes: { type: object, additionalProperties: true }
@@ -937,7 +939,7 @@ paths:
     patch:
       tags: [AdminCatalog]
       security: [{ BearerAuth: [] }]
-      summary: Edición rápida de variante (precio, stock, estado, barcode, min_stock)
+      summary: Edición rápida de variante (precio, costo, stock, estado, barcode, min_stock)
       parameters:
         - in: path
           name: id
@@ -952,6 +954,7 @@ paths:
               required: [price_cents, stock, is_active]
               properties:
                 price_cents: { type: integer, format: int64, minimum: 0 }
+                cost_cents: { type: integer, format: int64, minimum: 0, nullable: true, description: "Omitir para preservar el costo actual; enviar null para limpiarlo" }
                 stock: { type: integer, minimum: 0 }
                 is_active: { type: boolean }
                 barcode: { type: string, nullable: true }
@@ -1240,6 +1243,7 @@ components:
         sku: { type: string }
         barcode: { type: string, nullable: true }
         price_cents: { type: integer, format: int64 }
+        cost_cents: { type: integer, format: int64, nullable: true, description: "Solo presente en endpoints administrativos (/api/v1/admin/*)" }
         stock: { type: integer }
         min_stock: { type: integer }
         attributes: { type: object, additionalProperties: true }
@@ -1284,6 +1288,19 @@ components:
         variant: { $ref: "#/components/schemas/ProductVariant" }
         primary_image_url: { type: string }
 
+    OrderItem:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        order_id: { type: string, format: uuid }
+        variant_id: { type: string, format: uuid, nullable: true }
+        product_name_snapshot: { type: string }
+        variant_attributes_snapshot: { type: object, additionalProperties: true }
+        unit_price_cents_snapshot: { type: integer, format: int64 }
+        unit_cost_cents_snapshot: { type: integer, format: int64, nullable: true, description: "Snapshot del costo unitario al momento de la venta (solo endpoints administrativos)" }
+        quantity: { type: integer }
+        subtotal_cents: { type: integer, format: int64 }
+
     Order:
       type: object
       properties:
@@ -1300,6 +1317,9 @@ components:
         occurred_at: { type: string, format: date-time }
         transfer_sender_name: { type: string }
         receipt_url: { type: string }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/OrderItem" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
