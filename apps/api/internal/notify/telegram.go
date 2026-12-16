@@ -76,6 +76,37 @@ func (n *TelegramNotifier) NotifyReceiptUploaded(order domain.Order) {
 	go n.send(text)
 }
 
+func (n *TelegramNotifier) NotifyNewReviews(orderNumber, authorName string, reviews []domain.Review) {
+	if !n.Enabled() || len(reviews) == 0 {
+		return
+	}
+
+	var lines []string
+	lines = append(lines, fmt.Sprintf("⭐ *Nueva reseña verificada (%s)*", orderNumber))
+	lines = append(lines, fmt.Sprintf("• Cliente: %s", authorName))
+	for _, rev := range reviews {
+		scope := "Tienda"
+		if rev.ProductID != nil {
+			if rev.ProductName != "" {
+				scope = rev.ProductName
+			} else {
+				scope = "Producto"
+			}
+		}
+		stars := strings.Repeat("★", rev.Rating) + strings.Repeat("☆", 5-rev.Rating)
+		line := fmt.Sprintf("• %s: %s (%d/5)", scope, stars, rev.Rating)
+		if comment := strings.TrimSpace(rev.Comment); comment != "" {
+			if len(comment) > 160 {
+				comment = comment[:157] + "..."
+			}
+			line += fmt.Sprintf("\n  \"%s\"", comment)
+		}
+		lines = append(lines, line)
+	}
+
+	go n.send(strings.Join(lines, "\n"))
+}
+
 func (n *TelegramNotifier) send(text string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -19,6 +19,16 @@ const (
 	OrderStatusCancelled         OrderStatus = "cancelled"
 )
 
+// IsEligibleForReview returns true when the order status confirms a paid/completed purchase.
+func (s OrderStatus) IsEligibleForReview() bool {
+	switch s {
+	case OrderStatusPaid, OrderStatusPreparing, OrderStatusReadyForPickup, OrderStatusShipped:
+		return true
+	default:
+		return false
+	}
+}
+
 // OrderChannel identifies where an order originated.
 const (
 	OrderChannelWeb         = "web"
@@ -116,6 +126,7 @@ type StoreModules struct {
 	BulkPricing       bool `json:"bulk_pricing"`
 	QRLabels          bool `json:"qr_labels"`
 	PushNotifications bool `json:"push_notifications"`
+	Reviews           bool `json:"reviews"`
 }
 
 // CatalogAttributeSchema defines a suggested dynamic attribute for a store's business type.
@@ -244,4 +255,47 @@ type OrderItem struct {
 	UnitPriceCentsSnapshot    int64           `json:"unit_price_cents_snapshot"`
 	Quantity                  int             `json:"quantity"`
 	SubtotalCents             int64           `json:"subtotal_cents"`
+}
+
+// Review represents a verified store-level (ProductID == nil) or product-level review.
+type Review struct {
+	ID                string     `json:"id"`
+	OrderID           string     `json:"order_id,omitempty"`
+	OrderNumber       string     `json:"order_number,omitempty"`
+	CustomerID        *string    `json:"customer_id,omitempty"`
+	ProductID         *string    `json:"product_id,omitempty"`
+	ProductName       string     `json:"product_name,omitempty"`
+	Rating            int        `json:"rating"`
+	Comment           string     `json:"comment"`
+	AuthorDisplayName string     `json:"author_display_name"`
+	StoreReply        string     `json:"store_reply,omitempty"`
+	StoreRepliedAt    *time.Time `json:"store_replied_at,omitempty"`
+	IsHidden          bool       `json:"is_hidden,omitempty"`
+	VerifiedPurchase  bool       `json:"verified_purchase"`
+	CreatedAt         time.Time  `json:"created_at"`
+}
+
+// ReviewSummary holds aggregate rating statistics for the store or a single product.
+type ReviewSummary struct {
+	AverageRating float64        `json:"average_rating"`
+	TotalCount    int            `json:"total_count"`
+	Distribution  map[string]int `json:"distribution"`
+}
+
+// ReviewInviteItem describes a purchased product eligible for review inside an order invite.
+type ReviewInviteItem struct {
+	ProductID       string `json:"product_id"`
+	ProductName     string `json:"product_name"`
+	ImageURL        string `json:"image_url,omitempty"`
+	AlreadyReviewed bool   `json:"already_reviewed"`
+}
+
+// ReviewInviteContext is the public payload returned when opening a review magic link.
+type ReviewInviteContext struct {
+	OrderNumber          string             `json:"order_number"`
+	StoreName            string             `json:"store_name"`
+	SuggestedDisplayName string             `json:"suggested_display_name"`
+	StoreReviewSubmitted bool               `json:"store_review_submitted"`
+	ExpiresAt            time.Time          `json:"expires_at"`
+	Items                []ReviewInviteItem `json:"items"`
 }

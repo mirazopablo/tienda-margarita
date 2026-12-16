@@ -99,6 +99,27 @@ func (n *FCMNotifier) NotifyReceiptUploaded(order domain.Order) {
 	})
 }
 
+func (n *FCMNotifier) NotifyNewReviews(orderNumber, authorName string, reviews []domain.Review) {
+	if !n.Enabled() || len(reviews) == 0 {
+		return
+	}
+	first := reviews[0]
+	title := fmt.Sprintf("Nueva reseña %d★ (%s)", first.Rating, orderNumber)
+	body := fmt.Sprintf("%s dejó %d reseña(s) verificada(s)", authorName, len(reviews))
+	if comment := strings.TrimSpace(first.Comment); comment != "" {
+		if len(comment) > 100 {
+			comment = comment[:97] + "..."
+		}
+		body = fmt.Sprintf("%s: \"%s\"", authorName, comment)
+	}
+
+	go n.broadcast(title, body, map[string]string{
+		"event":        "review_created",
+		"order_number": orderNumber,
+		"review_id":    first.ID,
+	})
+}
+
 func (n *FCMNotifier) broadcast(title, body string, data map[string]string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

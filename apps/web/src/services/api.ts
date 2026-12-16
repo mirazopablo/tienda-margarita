@@ -5,9 +5,15 @@ import type {
   Order,
   OrderStatus,
   Product,
+  PublicReviewsResponse,
+  Review,
+  ReviewInviteContext,
+  ReviewInviteLinkResponse,
   StoreBootstrap,
   StoreBranding,
   StoreSettings,
+  SubmitReviewsPayload,
+  SubmitReviewsResult,
 } from "@/types/store";
 
 export const API_BASE_URL =
@@ -109,6 +115,119 @@ export function uploadOrderReceipt(
   return apiFetch<Order>(`/api/v1/orders/${orderNumber}/receipt`, {
     method: "POST",
     body: form,
+  });
+}
+
+export function getPublicReviews(params?: {
+  scope?: "store" | "product";
+  productId?: string;
+  page?: number;
+  limit?: number;
+}): Promise<PublicReviewsResponse> {
+  const query = new URLSearchParams();
+  query.set("scope", params?.scope ?? "store");
+  if (params?.productId) {
+    query.set("product_id", params.productId);
+  }
+  if (params?.page) {
+    query.set("page", String(params.page));
+  }
+  if (params?.limit) {
+    query.set("limit", String(params.limit));
+  }
+  return apiFetch<PublicReviewsResponse>(`/api/v1/reviews?${query.toString()}`, {
+    cache: "no-store",
+  });
+}
+
+export function getReviewInvite(token: string): Promise<ReviewInviteContext> {
+  return apiFetch<ReviewInviteContext>(
+    `/api/v1/reviews/invite/${encodeURIComponent(token)}`,
+    { cache: "no-store" },
+  );
+}
+
+export function submitInviteReviews(
+  token: string,
+  payload: SubmitReviewsPayload,
+): Promise<SubmitReviewsResult> {
+  return apiFetch<SubmitReviewsResult>(
+    `/api/v1/reviews/invite/${encodeURIComponent(token)}`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function verifyOrderForReview(
+  orderNumber: string,
+  verification: string,
+): Promise<ReviewInviteLinkResponse> {
+  return apiFetch<ReviewInviteLinkResponse>("/api/v1/reviews/verify-order", {
+    method: "POST",
+    body: JSON.stringify({
+      order_number: orderNumber,
+      verification,
+    }),
+  });
+}
+
+export function adminCreateOrderReviewInvite(
+  orderId: string,
+): Promise<ReviewInviteLinkResponse> {
+  return apiFetch<ReviewInviteLinkResponse>(
+    `/api/v1/admin/orders/${orderId}/review-invite`,
+    { method: "POST" },
+  );
+}
+
+export function adminListReviews(params?: {
+  scope?: "all" | "store" | "product";
+  rating?: number;
+  unreplied?: boolean;
+  includeHidden?: boolean;
+  page?: number;
+  limit?: number;
+}): Promise<PaginatedResponse<Review>> {
+  const query = new URLSearchParams();
+  if (params?.scope && params.scope !== "all") {
+    query.set("scope", params.scope);
+  }
+  if (params?.rating) {
+    query.set("rating", String(params.rating));
+  }
+  if (params?.unreplied) {
+    query.set("unreplied", "true");
+  }
+  if (params?.includeHidden) {
+    query.set("include_hidden", "true");
+  }
+  query.set("page", String(params?.page ?? 1));
+  query.set("limit", String(params?.limit ?? 30));
+  return apiFetch<PaginatedResponse<Review>>(
+    `/api/v1/admin/reviews?${query.toString()}`,
+    { cache: "no-store" },
+  );
+}
+
+export function adminReplyToReview(
+  reviewId: string,
+  storeReply: string,
+): Promise<Review> {
+  return apiFetch<Review>(`/api/v1/admin/reviews/${reviewId}/reply`, {
+    method: "PATCH",
+    body: JSON.stringify({ store_reply: storeReply }),
+  });
+}
+
+export function adminUpdateReviewVisibility(
+  reviewId: string,
+  isHidden: boolean,
+): Promise<Review> {
+  return apiFetch<Review>(`/api/v1/admin/reviews/${reviewId}/visibility`, {
+    method: "PATCH",
+    body: JSON.stringify({ is_hidden: isHidden }),
   });
 }
 
