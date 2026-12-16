@@ -169,6 +169,10 @@ func (h *CatalogAdminHandler) CreateProduct(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "price_cents, stock and min_stock must be non-negative")
 		return
 	}
+	if input.CostCents != nil && *input.CostCents < 0 {
+		writeError(w, http.StatusBadRequest, "cost_cents must be non-negative")
+		return
+	}
 
 	product, err := h.repo.CreateProduct(r.Context(), input)
 	if err != nil {
@@ -230,6 +234,10 @@ func (h *CatalogAdminHandler) AddVariant(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "price_cents, stock and min_stock must be non-negative")
 		return
 	}
+	if input.CostCents != nil && *input.CostCents < 0 {
+		writeError(w, http.StatusBadRequest, "cost_cents must be non-negative")
+		return
+	}
 
 	variant, err := h.repo.AddVariant(r.Context(), productID, input)
 	if err != nil {
@@ -247,6 +255,7 @@ func (h *CatalogAdminHandler) UpdateVariant(w http.ResponseWriter, r *http.Reque
 	variantID := r.PathValue("id")
 	var req struct {
 		PriceCents int64           `json:"price_cents"`
+		CostCents  json.RawMessage `json:"cost_cents"`
 		Stock      int             `json:"stock"`
 		IsActive   bool            `json:"is_active"`
 		Barcode    json.RawMessage `json:"barcode"`
@@ -270,6 +279,21 @@ func (h *CatalogAdminHandler) UpdateVariant(w http.ResponseWriter, r *http.Reque
 		Stock:      req.Stock,
 		IsActive:   req.IsActive,
 		MinStock:   req.MinStock,
+	}
+	if len(req.CostCents) > 0 {
+		input.HasCostCents = true
+		if string(req.CostCents) != "null" {
+			var c int64
+			if err := json.Unmarshal(req.CostCents, &c); err != nil {
+				writeError(w, http.StatusBadRequest, "cost_cents must be an integer or null")
+				return
+			}
+			if c < 0 {
+				writeError(w, http.StatusBadRequest, "cost_cents must be non-negative")
+				return
+			}
+			input.CostCents = &c
+		}
 	}
 	if len(req.Barcode) > 0 {
 		input.HasBarcode = true

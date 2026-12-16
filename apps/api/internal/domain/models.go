@@ -186,6 +186,7 @@ type ProductVariant struct {
 	SKU        string          `json:"sku"`
 	Barcode    *string         `json:"barcode,omitempty"`
 	PriceCents int64           `json:"price_cents"`
+	CostCents  *int64          `json:"cost_cents,omitempty"`
 	Stock      int             `json:"stock"`
 	MinStock   int             `json:"min_stock"`
 	Attributes json.RawMessage `json:"attributes"`
@@ -253,6 +254,7 @@ type OrderItem struct {
 	ProductNameSnapshot       string          `json:"product_name_snapshot"`
 	VariantAttributesSnapshot json.RawMessage `json:"variant_attributes_snapshot"`
 	UnitPriceCentsSnapshot    int64           `json:"unit_price_cents_snapshot"`
+	UnitCostCentsSnapshot     *int64          `json:"unit_cost_cents_snapshot,omitempty"`
 	Quantity                  int             `json:"quantity"`
 	SubtotalCents             int64           `json:"subtotal_cents"`
 }

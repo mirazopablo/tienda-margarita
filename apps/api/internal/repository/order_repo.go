@@ -105,19 +105,20 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 		var variantID string
 		var productName string
 		var priceCents int64
+		var costCents *int64
 		var stock int
 		var attrs json.RawMessage
 		var variantActive bool
 		var productActive bool
 
 		err := tx.QueryRow(ctx, `
-			SELECT pv.id, p.name, pv.price_cents, pv.stock, pv.attributes, pv.is_active, p.is_active
+			SELECT pv.id, p.name, pv.price_cents, pv.cost_cents, pv.stock, pv.attributes, pv.is_active, p.is_active
 			FROM product_variants pv
 			JOIN products p ON p.id = pv.product_id
 			WHERE pv.id = $1 AND pv.deleted_at IS NULL AND p.deleted_at IS NULL
 			FOR UPDATE OF pv
 		`, itemInput.VariantID).Scan(
-			&variantID, &productName, &priceCents, &stock, &attrs, &variantActive, &productActive,
+			&variantID, &productName, &priceCents, &costCents, &stock, &attrs, &variantActive, &productActive,
 		)
 		if errors.Is(err, pgx.ErrNoRows) || !variantActive || !productActive {
 			return domain.Order{}, ErrInvalidVariant
@@ -149,6 +150,7 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 			ProductNameSnapshot:       productName,
 			VariantAttributesSnapshot: attrs,
 			UnitPriceCentsSnapshot:    priceCents,
+			UnitCostCentsSnapshot:     costCents,
 			Quantity:                  itemInput.Quantity,
 			SubtotalCents:             subtotal,
 		})
@@ -208,13 +210,13 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 		err := tx.QueryRow(ctx, `
 			INSERT INTO order_items (
 				order_id, variant_id, product_name_snapshot, variant_attributes_snapshot,
-				unit_price_cents_snapshot, quantity, subtotal_cents
+				unit_price_cents_snapshot, unit_cost_cents_snapshot, quantity, subtotal_cents
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			RETURNING id
 		`,
 			order.ID, item.VariantID, item.ProductNameSnapshot, item.VariantAttributesSnapshot,
-			item.UnitPriceCentsSnapshot, item.Quantity, item.SubtotalCents,
+			item.UnitPriceCentsSnapshot, item.UnitCostCentsSnapshot, item.Quantity, item.SubtotalCents,
 		).Scan(&item.ID)
 		if err != nil {
 			return domain.Order{}, err
@@ -317,7 +319,7 @@ func (r *OrderRepository) GetOrderByNumber(ctx context.Context, orderNumber stri
 		return domain.Order{}, err
 	}
 
-	items, err := r.fetchOrderItems(ctx, []string{order.ID})
+	items, err := r.fetchOrderItems(ctx, []string{order.ID}, false)
 	if err != nil {
 		return domain.Order{}, err
 	}
@@ -385,7 +387,7 @@ func (r *OrderRepository) ListOrders(ctx context.Context, statusFilter string) (
 		return orders, nil
 	}
 
-	itemsByOrder, err := r.fetchOrderItems(ctx, orderIDs)
+	itemsByOrder, err := r.fetchOrderItems(ctx, orderIDs, true)
 	if err != nil {
 		return nil, err
 	}
@@ -494,7 +496,7 @@ func (r *OrderRepository) ListOrdersPaginated(
 		return orders, total, nil
 	}
 
-	itemsByOrder, err := r.fetchOrderItems(ctx, orderIDs)
+	itemsByOrder, err := r.fetchOrderItems(ctx, orderIDs, true)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -895,7 +897,7 @@ func (r *OrderRepository) CreateExpressOrder(
 		&existing.ReceiptUploadedAt, &existing.PaidAt, &existing.AdminNotes, &existing.CreatedAt, &existing.UpdatedAt,
 	)
 	if err == nil {
-		itemsByOrder, fetchErr := r.fetchOrderItems(ctx, []string{existing.ID})
+		itemsByOrder, fetchErr := r.fetchOrderItems(ctx, []string{existing.ID}, true)
 		if fetchErr != nil {
 			return domain.Order{}, false, fetchErr
 		}
@@ -929,16 +931,17 @@ func (r *OrderRepository) CreateExpressOrder(
 		var variantID string
 		var productName string
 		var dbPriceCents int64
+		var dbCostCents *int64
 		var stock int
 		var attrs json.RawMessage
 
 		err := tx.QueryRow(ctx, `
-			SELECT pv.id, p.name, pv.price_cents, pv.stock, pv.attributes
+			SELECT pv.id, p.name, pv.price_cents, pv.cost_cents, pv.stock, pv.attributes
 			FROM product_variants pv
 			JOIN products p ON p.id = pv.product_id
 			WHERE pv.id = $1 AND pv.deleted_at IS NULL AND p.deleted_at IS NULL
 			FOR UPDATE OF pv
-		`, itemInput.VariantID).Scan(&variantID, &productName, &dbPriceCents, &stock, &attrs)
+		`, itemInput.VariantID).Scan(&variantID, &productName, &dbPriceCents, &dbCostCents, &stock, &attrs)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.Order{}, false, ErrInvalidVariant
 		}
@@ -973,6 +976,7 @@ func (r *OrderRepository) CreateExpressOrder(
 			ProductNameSnapshot:       productName,
 			VariantAttributesSnapshot: attrs,
 			UnitPriceCentsSnapshot:    unitPrice,
+			UnitCostCentsSnapshot:     dbCostCents,
 			Quantity:                  itemInput.Quantity,
 			SubtotalCents:             subtotal,
 		})
@@ -1022,13 +1026,13 @@ func (r *OrderRepository) CreateExpressOrder(
 		err := tx.QueryRow(ctx, `
 			INSERT INTO order_items (
 				order_id, variant_id, product_name_snapshot, variant_attributes_snapshot,
-				unit_price_cents_snapshot, quantity, subtotal_cents
+				unit_price_cents_snapshot, unit_cost_cents_snapshot, quantity, subtotal_cents
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			RETURNING id
 		`,
 			order.ID, item.VariantID, item.ProductNameSnapshot, item.VariantAttributesSnapshot,
-			item.UnitPriceCentsSnapshot, item.Quantity, item.SubtotalCents,
+			item.UnitPriceCentsSnapshot, item.UnitCostCentsSnapshot, item.Quantity, item.SubtotalCents,
 		).Scan(&item.ID)
 		if err != nil {
 			return domain.Order{}, false, err
@@ -1109,13 +1113,22 @@ func (r *OrderRepository) FindAdminByEmail(ctx context.Context, email string) (d
 	return u, err
 }
 
-func (r *OrderRepository) fetchOrderItems(ctx context.Context, orderIDs []string) (map[string][]domain.OrderItem, error) {
-	rows, err := r.pool.Query(ctx, `
+func (r *OrderRepository) fetchOrderItems(ctx context.Context, orderIDs []string, includeCost bool) (map[string][]domain.OrderItem, error) {
+	query := `
 		SELECT id, order_id, variant_id, product_name_snapshot, variant_attributes_snapshot,
 		       unit_price_cents_snapshot, quantity, subtotal_cents
 		FROM order_items
 		WHERE order_id = ANY($1)
-	`, orderIDs)
+	`
+	if includeCost {
+		query = `
+			SELECT id, order_id, variant_id, product_name_snapshot, variant_attributes_snapshot,
+			       unit_price_cents_snapshot, unit_cost_cents_snapshot, quantity, subtotal_cents
+			FROM order_items
+			WHERE order_id = ANY($1)
+		`
+	}
+	rows, err := r.pool.Query(ctx, query, orderIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -1124,12 +1137,22 @@ func (r *OrderRepository) fetchOrderItems(ctx context.Context, orderIDs []string
 	grouped := make(map[string][]domain.OrderItem)
 	for rows.Next() {
 		var item domain.OrderItem
-		if err := rows.Scan(
-			&item.ID, &item.OrderID, &item.VariantID, &item.ProductNameSnapshot,
-			&item.VariantAttributesSnapshot, &item.UnitPriceCentsSnapshot,
-			&item.Quantity, &item.SubtotalCents,
-		); err != nil {
-			return nil, err
+		if includeCost {
+			if err := rows.Scan(
+				&item.ID, &item.OrderID, &item.VariantID, &item.ProductNameSnapshot,
+				&item.VariantAttributesSnapshot, &item.UnitPriceCentsSnapshot, &item.UnitCostCentsSnapshot,
+				&item.Quantity, &item.SubtotalCents,
+			); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := rows.Scan(
+				&item.ID, &item.OrderID, &item.VariantID, &item.ProductNameSnapshot,
+				&item.VariantAttributesSnapshot, &item.UnitPriceCentsSnapshot,
+				&item.Quantity, &item.SubtotalCents,
+			); err != nil {
+				return nil, err
+			}
 		}
 		grouped[item.OrderID] = append(grouped[item.OrderID], item)
 	}

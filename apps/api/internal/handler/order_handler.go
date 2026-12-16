@@ -71,7 +71,7 @@ func (h *OrderHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.notifier.NotifyNewOrder(order)
-	writeJSON(w, http.StatusCreated, order)
+	writeJSON(w, http.StatusCreated, sanitizePublicOrder(order))
 }
 
 func (h *OrderHandler) UploadReceipt(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +117,7 @@ func (h *OrderHandler) UploadReceipt(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.notifier.NotifyReceiptUploaded(order)
-	writeJSON(w, http.StatusOK, order)
+	writeJSON(w, http.StatusOK, sanitizePublicOrder(order))
 }
 
 func (h *OrderHandler) GetPublicOrder(w http.ResponseWriter, r *http.Request) {
@@ -136,6 +136,20 @@ func (h *OrderHandler) GetPublicOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to load order")
 		return
 	}
-	writeJSON(w, http.StatusOK, order)
+	writeJSON(w, http.StatusOK, sanitizePublicOrder(order))
+}
+
+// sanitizePublicOrder strips internal cost snapshots before returning orders on public endpoints.
+func sanitizePublicOrder(order domain.Order) domain.Order {
+	if len(order.Items) == 0 {
+		return order
+	}
+	cleanItems := make([]domain.OrderItem, len(order.Items))
+	copy(cleanItems, order.Items)
+	for i := range cleanItems {
+		cleanItems[i].UnitCostCentsSnapshot = nil
+	}
+	order.Items = cleanItems
+	return order
 }
 
