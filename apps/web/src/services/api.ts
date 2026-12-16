@@ -350,6 +350,7 @@ export interface AdminCreateProductPayload {
   description: string;
   sku: string;
   price_cents: number;
+  cost_cents?: number | null;
   stock: number;
   attributes: Record<string, string>;
   image_url: string;
@@ -387,7 +388,12 @@ export function adminDeleteProduct(id: string): Promise<void> {
 
 export function adminUpdateVariant(
   variantId: string,
-  payload: { price_cents: number; stock: number; is_active: boolean },
+  payload: {
+    price_cents: number;
+    cost_cents?: number | null;
+    stock: number;
+    is_active: boolean;
+  },
 ): Promise<unknown> {
   return apiFetch(`/api/v1/admin/variants/${variantId}`, {
     method: "PATCH",
@@ -400,6 +406,7 @@ export function adminAddVariant(
   payload: {
     sku: string;
     price_cents: number;
+    cost_cents?: number | null;
     stock: number;
     attributes: Record<string, string>;
   },
