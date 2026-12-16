@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useState, type FormEvent } from "react";
 import { StarRatingInput } from "@/components/StarRating";
 import { storeConfig } from "@/config/store.config";
 import {
@@ -19,7 +19,7 @@ interface ProductDraft {
   comment: string;
 }
 
-export default function ReviewInvitePage() {
+function ReviewInviteContent() {
   const params = useParams<{ token: string }>();
   const token = typeof params?.token === "string" ? params.token : "";
 
@@ -392,6 +392,20 @@ export default function ReviewInvitePage() {
         )}
       </div>
     </div>
+  );
+}
+
+export default function ReviewInvitePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted">
+          Cargando tu compra...
+        </div>
+      }
+    >
+      <ReviewInviteContent />
+    </Suspense>
   );
 }
 

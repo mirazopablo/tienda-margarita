@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   adminListReviews,
   adminReplyToReview,
@@ -22,37 +22,42 @@ export function AdminReviewsTab({ userRole }: AdminReviewsTabProps) {
   const [scope, setScope] = useState<"all" | "store" | "product">("all");
   const [unrepliedOnly, setUnrepliedOnly] = useState(false);
   const [includeHidden, setIncludeHidden] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const [replyingId, setReplyingId] = useState<string | null>(null);
   const [replyDraft, setReplyDraft] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
 
-  const loadReviews = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await adminListReviews({
-        scope,
-        unreplied: unrepliedOnly,
-        includeHidden,
-        limit: 50,
-      });
-      setReviews(res.items);
-      setTotal(res.total);
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "No se pudieron cargar las reseñas.",
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [scope, unrepliedOnly, includeHidden]);
-
   useEffect(() => {
-    void loadReviews();
-  }, [loadReviews]);
+    let active = true;
+    async function fetchReviews() {
+      try {
+        const res = await adminListReviews({
+          scope,
+          unreplied: unrepliedOnly,
+          includeHidden,
+          limit: 50,
+        });
+        if (!active) return;
+        setReviews(res.items);
+        setTotal(res.total);
+        setError(null);
+      } catch (err) {
+        if (!active) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : "No se pudieron cargar las reseñas.",
+        );
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    void fetchReviews();
+    return () => {
+      active = false;
+    };
+  }, [scope, unrepliedOnly, includeHidden, reloadKey]);
 
   async function handleSaveReply(reviewId: string) {
     setSavingId(reviewId);
@@ -118,7 +123,10 @@ export function AdminReviewsTab({ userRole }: AdminReviewsTabProps) {
             <button
               key={opt.value}
               type="button"
-              onClick={() => setScope(opt.value)}
+              onClick={() => {
+                setLoading(true);
+                setScope(opt.value);
+              }}
               className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold ${
                 scope === opt.value
                   ? "border-primary bg-primary text-primary-foreground"
@@ -133,7 +141,10 @@ export function AdminReviewsTab({ userRole }: AdminReviewsTabProps) {
             <input
               type="checkbox"
               checked={unrepliedOnly}
-              onChange={(e) => setUnrepliedOnly(e.target.checked)}
+              onChange={(e) => {
+                setLoading(true);
+                setUnrepliedOnly(e.target.checked);
+              }}
               className="rounded border-border"
             />
             Sin responder
@@ -143,7 +154,10 @@ export function AdminReviewsTab({ userRole }: AdminReviewsTabProps) {
             <input
               type="checkbox"
               checked={includeHidden}
-              onChange={(e) => setIncludeHidden(e.target.checked)}
+              onChange={(e) => {
+                setLoading(true);
+                setIncludeHidden(e.target.checked);
+              }}
               className="rounded border-border"
             />
             Incluir ocultas
@@ -156,7 +170,10 @@ export function AdminReviewsTab({ userRole }: AdminReviewsTabProps) {
           </span>
           <button
             type="button"
-            onClick={() => void loadReviews()}
+            onClick={() => {
+              setLoading(true);
+              setReloadKey((k) => k + 1);
+            }}
             className="rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium hover:bg-subtle"
           >
             Actualizar
