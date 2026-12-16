@@ -21,6 +21,7 @@ func TestChannelDispatcherAndDisabledFCM(t *testing.T) {
 		// Must not panic when notifiers are disabled.
 		d.NotifyNewOrder(domain.Order{OrderNumber: "ORD-1", Status: domain.OrderStatusFairPendingReview})
 		d.NotifyReceiptUploaded(domain.Order{OrderNumber: "ORD-1"})
+		d.NotifyNewReviews("ORD-1", "María G.", []domain.Review{{ID: "rev-1", Rating: 5, Comment: "Excelente"}})
 	}
 }
 

@@ -13,6 +13,11 @@ type OrderNotifier interface {
 	NotifyReceiptUploaded(order domain.Order)
 }
 
+// ReviewNotifier abstracts verified review notifications across channels (Telegram, FCM Push).
+type ReviewNotifier interface {
+	NotifyNewReviews(orderNumber, authorName string, reviews []domain.Review)
+}
+
 // ChannelProvider resolves the configured notification_channel ('telegram', 'push', or 'both').
 type ChannelProvider func(ctx context.Context) (string, error)
 
@@ -52,6 +57,19 @@ func (d *ChannelDispatcher) NotifyReceiptUploaded(order domain.Order) {
 	}
 	if (ch == "push" || ch == "both") && d.fcm != nil {
 		d.fcm.NotifyReceiptUploaded(order)
+	}
+}
+
+func (d *ChannelDispatcher) NotifyNewReviews(orderNumber, authorName string, reviews []domain.Review) {
+	if len(reviews) == 0 {
+		return
+	}
+	ch := d.resolveChannel()
+	if (ch == "telegram" || ch == "both") && d.telegram != nil {
+		d.telegram.NotifyNewReviews(orderNumber, authorName, reviews)
+	}
+	if (ch == "push" || ch == "both") && d.fcm != nil {
+		d.fcm.NotifyNewReviews(orderNumber, authorName, reviews)
 	}
 }
 
