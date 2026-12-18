@@ -33,6 +33,7 @@ type CreateOrderInput struct {
 	DeliveryType    domain.DeliveryType    `json:"delivery_type"`
 	ShippingAddress string                 `json:"shipping_address"`
 	CustomerNotes   string                 `json:"customer_notes"`
+	CouponCode      string                 `json:"coupon_code"`
 	Items           []CreateOrderItemInput `json:"items"`
 }
 
@@ -98,8 +99,9 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 		return domain.Order{}, fmt.Errorf("upsert client: %w", err)
 	}
 
-	var totalCents int64
+	var subtotalCents int64
 	preparedItems := make([]domain.OrderItem, 0, len(input.Items))
+	promoLines := make([]PromoCartLine, 0, len(input.Items))
 
 	for _, itemInput := range input.Items {
 		if itemInput.Quantity <= 0 {
@@ -107,6 +109,8 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 		}
 
 		var variantID string
+		var productID string
+		var categoryID *string
 		var productName string
 		var priceCents int64
 		var costCents *int64
@@ -116,13 +120,13 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 		var productActive bool
 
 		err := tx.QueryRow(ctx, `
-			SELECT pv.id, p.name, pv.price_cents, pv.cost_cents, pv.stock, pv.attributes, pv.is_active, p.is_active
+			SELECT pv.id, p.id, p.category_id, p.name, pv.price_cents, pv.cost_cents, pv.stock, pv.attributes, pv.is_active, p.is_active
 			FROM product_variants pv
 			JOIN products p ON p.id = pv.product_id
 			WHERE pv.id = $1 AND pv.deleted_at IS NULL AND p.deleted_at IS NULL
 			FOR UPDATE OF pv
 		`, itemInput.VariantID).Scan(
-			&variantID, &productName, &priceCents, &costCents, &stock, &attrs, &variantActive, &productActive,
+			&variantID, &productID, &categoryID, &productName, &priceCents, &costCents, &stock, &attrs, &variantActive, &productActive,
 		)
 		if errors.Is(err, pgx.ErrNoRows) || !variantActive || !productActive {
 			return domain.Order{}, ErrInvalidVariant
@@ -145,8 +149,16 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 			}
 		}
 
-		subtotal := priceCents * int64(itemInput.Quantity)
-		totalCents += subtotal
+		lineSubtotal := priceCents * int64(itemInput.Quantity)
+		subtotalCents += lineSubtotal
+
+		promoLines = append(promoLines, PromoCartLine{
+			VariantID:      variantID,
+			ProductID:      productID,
+			CategoryID:     categoryID,
+			UnitPriceCents: priceCents,
+			Quantity:       itemInput.Quantity,
+		})
 
 		vID := variantID
 		origPrice := priceCents
@@ -158,8 +170,43 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 			UnitPriceCentsSnapshot:         priceCents,
 			UnitCostCentsSnapshot:          costCents,
 			Quantity:                       itemInput.Quantity,
-			SubtotalCents:                  subtotal,
+			SubtotalCents:                  lineSubtotal,
 		})
+	}
+
+	activePromos, err := loadActivePromotions(ctx, tx)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	evalRes, err := EvaluatePromotions(promoLines, domain.OrderChannelWeb, input.CouponCode, activePromos, time.Now())
+	if err != nil {
+		return domain.Order{}, err
+	}
+
+	var appliedPromoID *string
+	var appliedCouponCode string
+	discountCents := evalRes.DiscountCents
+	totalCents := evalRes.TotalCents
+
+	if evalRes.AppliedPromotion != nil && discountCents > 0 {
+		var maxUses *int
+		var usesCount int
+		if err := tx.QueryRow(ctx, `
+			SELECT max_uses, uses_count FROM promotions WHERE id = $1 FOR UPDATE
+		`, evalRes.AppliedPromotion.ID).Scan(&maxUses, &usesCount); err != nil {
+			return domain.Order{}, err
+		}
+		if maxUses != nil && usesCount >= *maxUses {
+			return domain.Order{}, ErrInvalidCoupon
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE promotions SET uses_count = uses_count + 1, updated_at = NOW() WHERE id = $1
+		`, evalRes.AppliedPromotion.ID); err != nil {
+			return domain.Order{}, err
+		}
+		pid := evalRes.AppliedPromotion.ID
+		appliedPromoID = &pid
+		appliedCouponCode = evalRes.CouponCode
 	}
 
 	var seqNum int64
@@ -180,13 +227,14 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 		INSERT INTO orders (
 			order_number, channel, customer_id, customer_name, customer_dni, customer_email,
 			customer_phone, delivery_type, shipping_address, customer_notes,
-			payment_method, status, subtotal_cents, discount_cents, total_cents, stock_deducted
+			payment_method, status, subtotal_cents, discount_cents, total_cents,
+			promotion_id, coupon_code, stock_deducted
 		)
-		VALUES ($1, 'web', $2, $3, $4, $5, $6, $7, $8, $9, 'bank_transfer', $10, $11, 0, $11, $12)
+		VALUES ($1, 'web', $2, $3, $4, $5, $6, $7, $8, $9, 'bank_transfer', $10, $11, $12, $13, $14, $15, $16)
 		RETURNING id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
 		          customer_phone, delivery_type, shipping_address, customer_notes,
-		          payment_method, status, subtotal_cents, discount_cents, total_cents, stock_conflict, stock_deducted, occurred_at,
-		          created_at, updated_at
+		          payment_method, status, subtotal_cents, discount_cents, total_cents, promotion_id, coupon_code,
+		          stock_conflict, stock_deducted, occurred_at, created_at, updated_at
 	`,
 		orderNumber,
 		customerID,
@@ -198,13 +246,18 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 		strings.TrimSpace(input.ShippingAddress),
 		strings.TrimSpace(input.CustomerNotes),
 		string(initialStatus),
+		subtotalCents,
+		discountCents,
 		totalCents,
+		appliedPromoID,
+		appliedCouponCode,
 		stockDeducted,
 	).Scan(
 		&order.ID, &order.OrderNumber, &order.IdempotencyKey, &order.Channel,
 		&order.CustomerID, &order.CustomerName, &order.CustomerDNI, &order.CustomerEmail,
 		&order.CustomerPhone, &order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
-		&order.PaymentMethod, &order.Status, &order.SubtotalCents, &order.DiscountCents, &order.TotalCents, &order.StockConflict,
+		&order.PaymentMethod, &order.Status, &order.SubtotalCents, &order.DiscountCents, &order.TotalCents,
+		&order.PromotionID, &order.CouponCode, &order.StockConflict,
 		&order.StockDeducted, &order.OccurredAt, &order.CreatedAt, &order.UpdatedAt,
 	)
 	if err != nil {
