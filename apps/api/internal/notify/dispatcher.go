@@ -18,6 +18,11 @@ type ReviewNotifier interface {
 	NotifyNewReviews(orderNumber, authorName string, reviews []domain.Review)
 }
 
+// CurrentAccountNotifier abstracts daily reminder alerts for current account installments.
+type CurrentAccountNotifier interface {
+	NotifyCurrentAccountReminders(summary domain.CurrentAccountReminderSummary)
+}
+
 // ChannelProvider resolves the configured notification_channel ('telegram', 'push', or 'both').
 type ChannelProvider func(ctx context.Context) (string, error)
 
@@ -70,6 +75,19 @@ func (d *ChannelDispatcher) NotifyNewReviews(orderNumber, authorName string, rev
 	}
 	if (ch == "push" || ch == "both") && d.fcm != nil {
 		d.fcm.NotifyNewReviews(orderNumber, authorName, reviews)
+	}
+}
+
+func (d *ChannelDispatcher) NotifyCurrentAccountReminders(summary domain.CurrentAccountReminderSummary) {
+	if summary.OverdueCount == 0 && summary.DueTodayCount == 0 && summary.DueTomorrowCount == 0 {
+		return
+	}
+	ch := d.resolveChannel()
+	if (ch == "telegram" || ch == "both") && d.telegram != nil {
+		d.telegram.NotifyCurrentAccountReminders(summary)
+	}
+	if (ch == "push" || ch == "both") && d.fcm != nil {
+		d.fcm.NotifyCurrentAccountReminders(summary)
 	}
 }
 

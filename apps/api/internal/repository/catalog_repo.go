@@ -251,7 +251,7 @@ func (r *CatalogRepository) attachVariants(
 	indexByID map[string]int,
 ) error {
 	rows, err := r.pool.Query(ctx, `
-		SELECT id, product_id, sku, barcode, price_cents, stock, min_stock, attributes, is_active, created_at, updated_at
+		SELECT id, product_id, sku, barcode, price_cents, list_price_cents, stock, min_stock, attributes, is_active, created_at, updated_at
 		FROM product_variants
 		WHERE product_id = ANY($1) AND is_active = TRUE AND deleted_at IS NULL
 		ORDER BY price_cents ASC, sku ASC
@@ -264,7 +264,7 @@ func (r *CatalogRepository) attachVariants(
 	for rows.Next() {
 		var v domain.ProductVariant
 		if err := rows.Scan(
-			&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.Stock, &v.MinStock,
+			&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.ListPriceCents, &v.Stock, &v.MinStock,
 			&v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
 		); err != nil {
 			return err

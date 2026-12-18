@@ -107,6 +107,41 @@ func (n *TelegramNotifier) NotifyNewReviews(orderNumber, authorName string, revi
 	go n.send(strings.Join(lines, "\n"))
 }
 
+func (n *TelegramNotifier) NotifyCurrentAccountReminders(summary domain.CurrentAccountReminderSummary) {
+	if !n.Enabled() {
+		return
+	}
+	if summary.OverdueCount == 0 && summary.DueTodayCount == 0 && summary.DueTomorrowCount == 0 {
+		return
+	}
+
+	var lines []string
+	lines = append(lines, fmt.Sprintf("📒 *Resumen Cuentas Corrientes (%s)*", summary.ReferenceDate))
+	if summary.OverdueCount > 0 {
+		lines = append(lines, fmt.Sprintf("• 🔴 Vencidas: %d cuota(s) — $%.2f", summary.OverdueCount, float64(summary.OverdueCents)/100.0))
+	}
+	if summary.DueTodayCount > 0 {
+		lines = append(lines, fmt.Sprintf("• 🟡 Vencen hoy: %d cuota(s) — $%.2f", summary.DueTodayCount, float64(summary.DueTodayCents)/100.0))
+	}
+	if summary.DueTomorrowCount > 0 {
+		lines = append(lines, fmt.Sprintf("• 🟢 Vencen mañana: %d cuota(s) — $%.2f", summary.DueTomorrowCount, float64(summary.DueTomorrowCents)/100.0))
+	}
+
+	limit := len(summary.Items)
+	if limit > 8 {
+		limit = 8
+	}
+	for i := 0; i < limit; i++ {
+		it := summary.Items[i]
+		lines = append(lines, fmt.Sprintf("  - %s (%s): $%.2f — vence %s", it.AccountName, it.OrderNumber, float64(it.RemainingCents)/100.0, it.DueDate))
+	}
+	if len(summary.Items) > limit {
+		lines = append(lines, fmt.Sprintf("  ...y %d más en el backoffice.", len(summary.Items)-limit))
+	}
+
+	go n.send(strings.Join(lines, "\n"))
+}
+
 func (n *TelegramNotifier) send(text string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
