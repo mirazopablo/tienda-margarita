@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { AdminCatalogTab } from "@/components/AdminCatalogTab";
 import { AdminCurrentAccountsTab } from "@/components/AdminCurrentAccountsTab";
+import { AdminPromotionsTab } from "@/components/AdminPromotionsTab";
 import { AdminReviewsTab } from "@/components/AdminReviewsTab";
 import { storeConfig } from "@/config/store.config";
 import {
@@ -101,7 +102,7 @@ export default function AdminDashboardPage() {
   const [user, setUser] = useState<AdminUser | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [activeTab, setActiveTab] = useState<
-    "orders" | "catalog" | "current_accounts" | "reviews" | "settings"
+    "orders" | "catalog" | "current_accounts" | "promotions" | "reviews" | "settings"
   >("orders");
   const [bootstrap, setBootstrap] = useState<StoreBootstrap | null>(null);
   const [savingModules, setSavingModules] = useState(false);
@@ -429,6 +430,19 @@ export default function AdminDashboardPage() {
               }`}
             >
               Cuentas Corrientes
+            </button>
+          )}
+          {bootstrap?.modules?.promotions !== false && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("promotions")}
+              className={`shrink-0 rounded-theme px-4 py-2 text-xs font-semibold sm:text-sm ${
+                activeTab === "promotions"
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-surface text-foreground border border-border hover:bg-subtle"
+              }`}
+            >
+              Promociones
             </button>
           )}
           <button
@@ -786,6 +800,10 @@ export default function AdminDashboardPage() {
 
         {activeTab === "current_accounts" && (
           <AdminCurrentAccountsTab userRole={user.role} />
+        )}
+
+        {activeTab === "promotions" && (
+          <AdminPromotionsTab userRole={user.role} />
         )}
 
         {activeTab === "reviews" && <AdminReviewsTab userRole={user.role} />}

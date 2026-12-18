@@ -9,6 +9,7 @@ import type {
   Product,
   ProductImage,
   ProductVariant,
+  Promotion,
   PublicReviewsResponse,
   StoreBranding,
   StoreSettings,
@@ -24,6 +25,7 @@ interface StorefrontShellProps {
   storeSettings?: StoreSettings | null;
   branding?: StoreBranding | null;
   initialReviews?: PublicReviewsResponse | null;
+  activePromotions?: Promotion[];
 }
 
 const CART_STORAGE_KEY = "tiendas_multiples_demo_cart";
@@ -79,6 +81,7 @@ export function StorefrontShell({
   storeSettings,
   branding,
   initialReviews = null,
+  activePromotions = [],
 }: StorefrontShellProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -375,6 +378,7 @@ export function StorefrontShell({
                   categoryName={
                     categoryMap.get(product.category_id ?? "") ?? "Hogar"
                   }
+                  activePromotions={activePromotions}
                   priority={index < 3}
                   onAddToCart={handleAddToCart}
                   onOpenGallery={(images, startIndex, productName) =>
