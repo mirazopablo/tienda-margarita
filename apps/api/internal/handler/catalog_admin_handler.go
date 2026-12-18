@@ -173,6 +173,10 @@ func (h *CatalogAdminHandler) CreateProduct(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "cost_cents must be non-negative")
 		return
 	}
+	if input.ListPriceCents != nil && *input.ListPriceCents < 0 {
+		writeError(w, http.StatusBadRequest, "list_price_cents must be non-negative")
+		return
+	}
 
 	product, err := h.repo.CreateProduct(r.Context(), input)
 	if err != nil {
@@ -238,6 +242,10 @@ func (h *CatalogAdminHandler) AddVariant(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "cost_cents must be non-negative")
 		return
 	}
+	if input.ListPriceCents != nil && *input.ListPriceCents < 0 {
+		writeError(w, http.StatusBadRequest, "list_price_cents must be non-negative")
+		return
+	}
 
 	variant, err := h.repo.AddVariant(r.Context(), productID, input)
 	if err != nil {
@@ -254,12 +262,13 @@ func (h *CatalogAdminHandler) AddVariant(w http.ResponseWriter, r *http.Request)
 func (h *CatalogAdminHandler) UpdateVariant(w http.ResponseWriter, r *http.Request) {
 	variantID := r.PathValue("id")
 	var req struct {
-		PriceCents int64           `json:"price_cents"`
-		CostCents  json.RawMessage `json:"cost_cents"`
-		Stock      int             `json:"stock"`
-		IsActive   bool            `json:"is_active"`
-		Barcode    json.RawMessage `json:"barcode"`
-		MinStock   *int            `json:"min_stock"`
+		PriceCents     int64           `json:"price_cents"`
+		ListPriceCents json.RawMessage `json:"list_price_cents"`
+		CostCents      json.RawMessage `json:"cost_cents"`
+		Stock          int             `json:"stock"`
+		IsActive       bool            `json:"is_active"`
+		Barcode        json.RawMessage `json:"barcode"`
+		MinStock       *int            `json:"min_stock"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON payload")
@@ -279,6 +288,21 @@ func (h *CatalogAdminHandler) UpdateVariant(w http.ResponseWriter, r *http.Reque
 		Stock:      req.Stock,
 		IsActive:   req.IsActive,
 		MinStock:   req.MinStock,
+	}
+	if len(req.ListPriceCents) > 0 {
+		input.HasListPriceCents = true
+		if string(req.ListPriceCents) != "null" {
+			var lp int64
+			if err := json.Unmarshal(req.ListPriceCents, &lp); err != nil {
+				writeError(w, http.StatusBadRequest, "list_price_cents must be an integer or null")
+				return
+			}
+			if lp < 0 {
+				writeError(w, http.StatusBadRequest, "list_price_cents must be non-negative")
+				return
+			}
+			input.ListPriceCents = &lp
+		}
 	}
 	if len(req.CostCents) > 0 {
 		input.HasCostCents = true

@@ -2,6 +2,13 @@ import type {
   AdminUser,
   Category,
   CreateOrderPayload,
+  CurrentAccount,
+  CurrentAccountDetail,
+  CurrentAccountEntry,
+  CurrentAccountPayment,
+  CurrentAccountPaymentMethod,
+  CurrentAccountPricingTier,
+  CurrentAccountReminderSummary,
   Order,
   OrderStatus,
   Product,
@@ -350,6 +357,7 @@ export interface AdminCreateProductPayload {
   description: string;
   sku: string;
   price_cents: number;
+  list_price_cents?: number | null;
   cost_cents?: number | null;
   stock: number;
   attributes: Record<string, string>;
@@ -390,6 +398,7 @@ export function adminUpdateVariant(
   variantId: string,
   payload: {
     price_cents: number;
+    list_price_cents?: number | null;
     cost_cents?: number | null;
     stock: number;
     is_active: boolean;
@@ -406,6 +415,7 @@ export function adminAddVariant(
   payload: {
     sku: string;
     price_cents: number;
+    list_price_cents?: number | null;
     cost_cents?: number | null;
     stock: number;
     attributes: Record<string, string>;
@@ -450,4 +460,138 @@ export function adminAttachProductImages(
     method: "POST",
     body: JSON.stringify({ images }),
   });
+}
+
+export function adminUpdateBootstrapConfig(payload: {
+  modules: Record<string, boolean>;
+  catalog_schema: StoreBootstrap["catalog_schema"];
+  notification_channel: string;
+  timezone: string;
+}): Promise<StoreBootstrap> {
+  return apiFetch<StoreBootstrap>("/api/v1/admin/store/bootstrap-config", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminListCurrentAccounts(params?: {
+  q?: string;
+  filter?: "all" | "with_debt" | "overdue" | "due_today";
+  includeInactive?: boolean;
+  page?: number;
+  limit?: number;
+}): Promise<PaginatedResponse<CurrentAccount>> {
+  const query = new URLSearchParams();
+  if (params?.q?.trim()) query.set("q", params.q.trim());
+  if (params?.filter && params.filter !== "all") query.set("filter", params.filter);
+  if (params?.includeInactive) query.set("include_inactive", "true");
+  query.set("page", String(params?.page ?? 1));
+  query.set("limit", String(params?.limit ?? 50));
+  return apiFetch<PaginatedResponse<CurrentAccount>>(
+    `/api/v1/admin/current-accounts?${query.toString()}`,
+    { cache: "no-store" },
+  );
+}
+
+export function adminCreateCurrentAccount(payload: {
+  full_name: string;
+  phone: string;
+  dni?: string;
+  notes?: string;
+}): Promise<CurrentAccount> {
+  return apiFetch<CurrentAccount>("/api/v1/admin/current-accounts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminUpdateCurrentAccount(
+  accountId: string,
+  payload: {
+    full_name?: string;
+    phone?: string;
+    dni?: string;
+    notes?: string;
+    is_active?: boolean;
+  },
+): Promise<CurrentAccount> {
+  return apiFetch<CurrentAccount>(`/api/v1/admin/current-accounts/${accountId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminGetCurrentAccountDetail(
+  accountId: string,
+): Promise<CurrentAccountDetail> {
+  return apiFetch<CurrentAccountDetail>(
+    `/api/v1/admin/current-accounts/${accountId}`,
+    { cache: "no-store" },
+  );
+}
+
+export function adminCreateCurrentAccountSale(
+  accountId: string,
+  payload: {
+    idempotency_key?: string;
+    channel?: "pos" | "fair_offline" | "dm";
+    pricing_tier: CurrentAccountPricingTier;
+    installments_count: number;
+    due_in_days?: number;
+    first_due_date?: string;
+    interval_days?: number;
+    notes?: string;
+    items: {
+      variant_id: string;
+      quantity: number;
+      unit_price_cents?: number;
+      discount_reason?: string;
+    }[];
+  },
+): Promise<CurrentAccountEntry> {
+  return apiFetch<CurrentAccountEntry>(
+    `/api/v1/admin/current-accounts/${accountId}/sales`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function adminRecordCurrentAccountPayment(
+  accountId: string,
+  payload: {
+    entry_id: string;
+    installment_id?: string | null;
+    amount_cents: number;
+    payment_method: CurrentAccountPaymentMethod;
+    receipt_url?: string;
+    notes?: string;
+  },
+): Promise<{ payment: CurrentAccountPayment; entry: CurrentAccountEntry }> {
+  return apiFetch<{ payment: CurrentAccountPayment; entry: CurrentAccountEntry }>(
+    `/api/v1/admin/current-accounts/${accountId}/payments`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function adminCancelCurrentAccountEntry(
+  entryId: string,
+): Promise<CurrentAccountEntry> {
+  return apiFetch<CurrentAccountEntry>(
+    `/api/v1/admin/current-accounts/entries/${entryId}/cancel`,
+    { method: "POST" },
+  );
+}
+
+export function adminGetCurrentAccountReminders(
+  days = 7,
+): Promise<CurrentAccountReminderSummary> {
+  return apiFetch<CurrentAccountReminderSummary>(
+    `/api/v1/admin/current-accounts/reminders/upcoming?days=${days}`,
+    { cache: "no-store" },
+  );
 }

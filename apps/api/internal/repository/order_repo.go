@@ -47,6 +47,7 @@ type CreateExpressItemInput struct {
 	VariantID      string `json:"variant_id"`
 	Quantity       int    `json:"quantity"`
 	UnitPriceCents int64  `json:"unit_price_cents"`
+	DiscountReason string `json:"discount_reason"`
 }
 
 type CreateExpressOrderInput struct {
@@ -59,13 +60,16 @@ type CreateExpressOrderInput struct {
 }
 
 type TodayDashboard struct {
-	Timezone                string `json:"timezone"`
-	TodaySalesCents         int64  `json:"today_sales_cents"`
-	TodayOrdersCount        int    `json:"today_orders_count"`
-	PendingReceiptsCount    int    `json:"pending_receipts_count"`
-	FairPendingReviewCount  int    `json:"fair_pending_review_count"`
-	OutOfStockVariantsCount int    `json:"out_of_stock_variants_count"`
-	LowStockVariantsCount   int    `json:"low_stock_variants_count"`
+	Timezone                       string `json:"timezone"`
+	TodaySalesCents                int64  `json:"today_sales_cents"`
+	TodayOrdersCount               int    `json:"today_orders_count"`
+	PendingReceiptsCount           int    `json:"pending_receipts_count"`
+	FairPendingReviewCount         int    `json:"fair_pending_review_count"`
+	OutOfStockVariantsCount        int    `json:"out_of_stock_variants_count"`
+	LowStockVariantsCount          int    `json:"low_stock_variants_count"`
+	CurrentAccountsReceivableCents int64  `json:"current_accounts_receivable_cents"`
+	CurrentAccountsDueTodayCount   int    `json:"current_accounts_due_today_count"`
+	CurrentAccountsOverdueCount    int    `json:"current_accounts_overdue_count"`
 }
 
 // OrderRepository handles transactional orders, receipt uploads, admin ops, and user lookup.
@@ -145,14 +149,16 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 		totalCents += subtotal
 
 		vID := variantID
+		origPrice := priceCents
 		preparedItems = append(preparedItems, domain.OrderItem{
-			VariantID:                 &vID,
-			ProductNameSnapshot:       productName,
-			VariantAttributesSnapshot: attrs,
-			UnitPriceCentsSnapshot:    priceCents,
-			UnitCostCentsSnapshot:     costCents,
-			Quantity:                  itemInput.Quantity,
-			SubtotalCents:             subtotal,
+			VariantID:                      &vID,
+			ProductNameSnapshot:            productName,
+			VariantAttributesSnapshot:      attrs,
+			OriginalUnitPriceCentsSnapshot: &origPrice,
+			UnitPriceCentsSnapshot:         priceCents,
+			UnitCostCentsSnapshot:          costCents,
+			Quantity:                       itemInput.Quantity,
+			SubtotalCents:                  subtotal,
 		})
 	}
 
@@ -174,12 +180,12 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 		INSERT INTO orders (
 			order_number, channel, customer_id, customer_name, customer_dni, customer_email,
 			customer_phone, delivery_type, shipping_address, customer_notes,
-			payment_method, status, total_cents, stock_deducted
+			payment_method, status, subtotal_cents, discount_cents, total_cents, stock_deducted
 		)
-		VALUES ($1, 'web', $2, $3, $4, $5, $6, $7, $8, $9, 'bank_transfer', $10, $11, $12)
+		VALUES ($1, 'web', $2, $3, $4, $5, $6, $7, $8, $9, 'bank_transfer', $10, $11, 0, $11, $12)
 		RETURNING id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
 		          customer_phone, delivery_type, shipping_address, customer_notes,
-		          payment_method, status, total_cents, stock_conflict, stock_deducted, occurred_at,
+		          payment_method, status, subtotal_cents, discount_cents, total_cents, stock_conflict, stock_deducted, occurred_at,
 		          created_at, updated_at
 	`,
 		orderNumber,
@@ -198,7 +204,7 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 		&order.ID, &order.OrderNumber, &order.IdempotencyKey, &order.Channel,
 		&order.CustomerID, &order.CustomerName, &order.CustomerDNI, &order.CustomerEmail,
 		&order.CustomerPhone, &order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
-		&order.PaymentMethod, &order.Status, &order.TotalCents, &order.StockConflict,
+		&order.PaymentMethod, &order.Status, &order.SubtotalCents, &order.DiscountCents, &order.TotalCents, &order.StockConflict,
 		&order.StockDeducted, &order.OccurredAt, &order.CreatedAt, &order.UpdatedAt,
 	)
 	if err != nil {
@@ -210,13 +216,15 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 		err := tx.QueryRow(ctx, `
 			INSERT INTO order_items (
 				order_id, variant_id, product_name_snapshot, variant_attributes_snapshot,
-				unit_price_cents_snapshot, unit_cost_cents_snapshot, quantity, subtotal_cents
+				original_unit_price_cents_snapshot, unit_price_cents_snapshot, unit_cost_cents_snapshot,
+				discount_reason, quantity, subtotal_cents
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			RETURNING id
 		`,
 			order.ID, item.VariantID, item.ProductNameSnapshot, item.VariantAttributesSnapshot,
-			item.UnitPriceCentsSnapshot, item.UnitCostCentsSnapshot, item.Quantity, item.SubtotalCents,
+			item.OriginalUnitPriceCentsSnapshot, item.UnitPriceCentsSnapshot, item.UnitCostCentsSnapshot,
+			item.DiscountReason, item.Quantity, item.SubtotalCents,
 		).Scan(&item.ID)
 		if err != nil {
 			return domain.Order{}, err
@@ -279,13 +287,13 @@ func (r *OrderRepository) AttachReceipt(ctx context.Context, orderNumber, sender
 		WHERE order_number = $3
 		RETURNING id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
 		          customer_phone, delivery_type, shipping_address, customer_notes,
-		          payment_method, status, total_cents, stock_conflict, stock_deducted, occurred_at,
+		          payment_method, status, subtotal_cents, discount_cents, total_cents, stock_conflict, stock_deducted, occurred_at,
 		          transfer_sender_name, receipt_url, receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
 	`, strings.TrimSpace(senderName), receiptURL, orderNumber).Scan(
 		&order.ID, &order.OrderNumber, &order.IdempotencyKey, &order.Channel,
 		&order.CustomerID, &order.CustomerName, &order.CustomerDNI, &order.CustomerEmail,
 		&order.CustomerPhone, &order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
-		&order.PaymentMethod, &order.Status, &order.TotalCents, &order.StockConflict,
+		&order.PaymentMethod, &order.Status, &order.SubtotalCents, &order.DiscountCents, &order.TotalCents, &order.StockConflict,
 		&order.StockDeducted, &order.OccurredAt, &order.TransferSenderName, &order.ReceiptURL,
 		&order.ReceiptUploadedAt, &order.PaidAt, &order.AdminNotes, &order.CreatedAt, &order.UpdatedAt,
 	)
@@ -300,7 +308,7 @@ func (r *OrderRepository) GetOrderByNumber(ctx context.Context, orderNumber stri
 	err := r.pool.QueryRow(ctx, `
 		SELECT id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
 		       customer_phone, delivery_type, shipping_address, customer_notes,
-		       payment_method, status, total_cents, stock_conflict, stock_deducted, occurred_at,
+		       payment_method, status, subtotal_cents, discount_cents, total_cents, stock_conflict, stock_deducted, occurred_at,
 		       transfer_sender_name, receipt_url, receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
 		FROM orders
 		WHERE order_number = $1
@@ -308,7 +316,7 @@ func (r *OrderRepository) GetOrderByNumber(ctx context.Context, orderNumber stri
 		&order.ID, &order.OrderNumber, &order.IdempotencyKey, &order.Channel,
 		&order.CustomerID, &order.CustomerName, &order.CustomerDNI, &order.CustomerEmail,
 		&order.CustomerPhone, &order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
-		&order.PaymentMethod, &order.Status, &order.TotalCents, &order.StockConflict,
+		&order.PaymentMethod, &order.Status, &order.SubtotalCents, &order.DiscountCents, &order.TotalCents, &order.StockConflict,
 		&order.StockDeducted, &order.OccurredAt, &order.TransferSenderName, &order.ReceiptURL,
 		&order.ReceiptUploadedAt, &order.PaidAt, &order.AdminNotes, &order.CreatedAt, &order.UpdatedAt,
 	)
@@ -457,7 +465,7 @@ func (r *OrderRepository) ListOrdersPaginated(
 	query := fmt.Sprintf(`
 		SELECT id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
 		       customer_phone, delivery_type, shipping_address, customer_notes,
-		       payment_method, status, total_cents, stock_conflict, stock_deducted, occurred_at,
+		       payment_method, status, subtotal_cents, discount_cents, total_cents, stock_conflict, stock_deducted, occurred_at,
 		       transfer_sender_name, receipt_url, receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
 		FROM orders
 		WHERE %s
@@ -479,7 +487,7 @@ func (r *OrderRepository) ListOrdersPaginated(
 			&o.ID, &o.OrderNumber, &o.IdempotencyKey, &o.Channel,
 			&o.CustomerID, &o.CustomerName, &o.CustomerDNI, &o.CustomerEmail,
 			&o.CustomerPhone, &o.DeliveryType, &o.ShippingAddress, &o.CustomerNotes,
-			&o.PaymentMethod, &o.Status, &o.TotalCents, &o.StockConflict,
+			&o.PaymentMethod, &o.Status, &o.SubtotalCents, &o.DiscountCents, &o.TotalCents, &o.StockConflict,
 			&o.StockDeducted, &o.OccurredAt, &o.TransferSenderName, &o.ReceiptURL,
 			&o.ReceiptUploadedAt, &o.PaidAt, &o.AdminNotes, &o.CreatedAt, &o.UpdatedAt,
 		); err != nil {
@@ -531,6 +539,9 @@ func (r *OrderRepository) UpdateOrderStatus(
 	}
 
 	if currentStatus == domain.OrderStatusCancelled && nextStatus != domain.OrderStatusCancelled {
+		return domain.Order{}, ErrInvalidTransition
+	}
+	if currentStatus == domain.OrderStatusOnAccount || nextStatus == domain.OrderStatusOnAccount {
 		return domain.Order{}, ErrInvalidTransition
 	}
 
@@ -632,13 +643,13 @@ func (r *OrderRepository) UpdateOrderStatus(
 		WHERE id = $4
 		RETURNING id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
 		          customer_phone, delivery_type, shipping_address, customer_notes,
-		          payment_method, status, total_cents, stock_conflict, stock_deducted, occurred_at,
+		          payment_method, status, subtotal_cents, discount_cents, total_cents, stock_conflict, stock_deducted, occurred_at,
 		          transfer_sender_name, receipt_url, receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
 	`, string(nextStatus), stockDeducted, strings.TrimSpace(adminNotes), orderID).Scan(
 		&order.ID, &order.OrderNumber, &order.IdempotencyKey, &order.Channel,
 		&order.CustomerID, &order.CustomerName, &order.CustomerDNI, &order.CustomerEmail,
 		&order.CustomerPhone, &order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
-		&order.PaymentMethod, &order.Status, &order.TotalCents, &order.StockConflict,
+		&order.PaymentMethod, &order.Status, &order.SubtotalCents, &order.DiscountCents, &order.TotalCents, &order.StockConflict,
 		&order.StockDeducted, &order.OccurredAt, &order.TransferSenderName, &order.ReceiptURL,
 		&order.ReceiptUploadedAt, &order.PaidAt, &order.AdminNotes, &order.CreatedAt, &order.UpdatedAt,
 	)
@@ -884,7 +895,7 @@ func (r *OrderRepository) CreateExpressOrder(
 	err := r.pool.QueryRow(ctx, `
 		SELECT id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
 		       customer_phone, delivery_type, shipping_address, customer_notes,
-		       payment_method, status, total_cents, stock_conflict, stock_deducted, occurred_at,
+		       payment_method, status, subtotal_cents, discount_cents, total_cents, stock_conflict, stock_deducted, occurred_at,
 		       transfer_sender_name, receipt_url, receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
 		FROM orders
 		WHERE idempotency_key = $1
@@ -892,7 +903,7 @@ func (r *OrderRepository) CreateExpressOrder(
 		&existing.ID, &existing.OrderNumber, &existing.IdempotencyKey, &existing.Channel,
 		&existing.CustomerID, &existing.CustomerName, &existing.CustomerDNI, &existing.CustomerEmail,
 		&existing.CustomerPhone, &existing.DeliveryType, &existing.ShippingAddress, &existing.CustomerNotes,
-		&existing.PaymentMethod, &existing.Status, &existing.TotalCents, &existing.StockConflict,
+		&existing.PaymentMethod, &existing.Status, &existing.SubtotalCents, &existing.DiscountCents, &existing.TotalCents, &existing.StockConflict,
 		&existing.StockDeducted, &existing.OccurredAt, &existing.TransferSenderName, &existing.ReceiptURL,
 		&existing.ReceiptUploadedAt, &existing.PaidAt, &existing.AdminNotes, &existing.CreatedAt, &existing.UpdatedAt,
 	)
@@ -919,6 +930,7 @@ func (r *OrderRepository) CreateExpressOrder(
 		occurredAt = time.Now()
 	}
 
+	var subtotalOriginalCents int64
 	var totalCents int64
 	stockConflict := false
 	preparedItems := make([]domain.OrderItem, 0, len(input.Items))
@@ -967,19 +979,33 @@ func (r *OrderRepository) CreateExpressOrder(
 		if unitPrice <= 0 {
 			unitPrice = dbPriceCents
 		}
+		origLine := dbPriceCents * int64(itemInput.Quantity)
 		subtotal := unitPrice * int64(itemInput.Quantity)
+		if origLine > subtotal {
+			subtotalOriginalCents += origLine
+		} else {
+			subtotalOriginalCents += subtotal
+		}
 		totalCents += subtotal
 
 		vID := variantID
+		origPrice := dbPriceCents
 		preparedItems = append(preparedItems, domain.OrderItem{
-			VariantID:                 &vID,
-			ProductNameSnapshot:       productName,
-			VariantAttributesSnapshot: attrs,
-			UnitPriceCentsSnapshot:    unitPrice,
-			UnitCostCentsSnapshot:     dbCostCents,
-			Quantity:                  itemInput.Quantity,
-			SubtotalCents:             subtotal,
+			VariantID:                      &vID,
+			ProductNameSnapshot:            productName,
+			VariantAttributesSnapshot:      attrs,
+			OriginalUnitPriceCentsSnapshot: &origPrice,
+			UnitPriceCentsSnapshot:         unitPrice,
+			UnitCostCentsSnapshot:          dbCostCents,
+			DiscountReason:                 strings.TrimSpace(itemInput.DiscountReason),
+			Quantity:                       itemInput.Quantity,
+			SubtotalCents:                  subtotal,
 		})
+	}
+
+	discountCents := subtotalOriginalCents - totalCents
+	if discountCents < 0 {
+		discountCents = 0
 	}
 
 	var seqNum int64
@@ -992,19 +1018,21 @@ func (r *OrderRepository) CreateExpressOrder(
 	err = tx.QueryRow(ctx, `
 		INSERT INTO orders (
 			order_number, idempotency_key, channel, customer_name, customer_email, customer_phone,
-			delivery_type, payment_method, status, total_cents, stock_conflict, stock_deducted,
+			delivery_type, payment_method, status, subtotal_cents, discount_cents, total_cents, stock_conflict, stock_deducted,
 			occurred_at, paid_at, admin_notes
 		)
-		VALUES ($1, $2, $3, 'Venta Presencial', '', '', 'pickup', $4, 'paid', $5, $6, TRUE, $7, $7, $8)
+		VALUES ($1, $2, $3, 'Venta Presencial', '', '', 'pickup', $4, 'paid', $5, $6, $7, $8, TRUE, $9, $9, $10)
 		RETURNING id, order_number, idempotency_key, channel, customer_id, customer_name, customer_dni, customer_email,
 		          customer_phone, delivery_type, shipping_address, customer_notes,
-		          payment_method, status, total_cents, stock_conflict, stock_deducted, occurred_at,
+		          payment_method, status, subtotal_cents, discount_cents, total_cents, stock_conflict, stock_deducted, occurred_at,
 		          transfer_sender_name, receipt_url, receipt_uploaded_at, paid_at, admin_notes, created_at, updated_at
 	`,
 		orderNumber,
 		input.IdempotencyKey,
 		input.Channel,
 		input.PaymentMethod,
+		subtotalOriginalCents,
+		discountCents,
 		totalCents,
 		stockConflict,
 		occurredAt,
@@ -1013,7 +1041,7 @@ func (r *OrderRepository) CreateExpressOrder(
 		&order.ID, &order.OrderNumber, &order.IdempotencyKey, &order.Channel,
 		&order.CustomerID, &order.CustomerName, &order.CustomerDNI, &order.CustomerEmail,
 		&order.CustomerPhone, &order.DeliveryType, &order.ShippingAddress, &order.CustomerNotes,
-		&order.PaymentMethod, &order.Status, &order.TotalCents, &order.StockConflict,
+		&order.PaymentMethod, &order.Status, &order.SubtotalCents, &order.DiscountCents, &order.TotalCents, &order.StockConflict,
 		&order.StockDeducted, &order.OccurredAt, &order.TransferSenderName, &order.ReceiptURL,
 		&order.ReceiptUploadedAt, &order.PaidAt, &order.AdminNotes, &order.CreatedAt, &order.UpdatedAt,
 	)
@@ -1026,13 +1054,15 @@ func (r *OrderRepository) CreateExpressOrder(
 		err := tx.QueryRow(ctx, `
 			INSERT INTO order_items (
 				order_id, variant_id, product_name_snapshot, variant_attributes_snapshot,
-				unit_price_cents_snapshot, unit_cost_cents_snapshot, quantity, subtotal_cents
+				original_unit_price_cents_snapshot, unit_price_cents_snapshot, unit_cost_cents_snapshot,
+				discount_reason, quantity, subtotal_cents
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			RETURNING id
 		`,
 			order.ID, item.VariantID, item.ProductNameSnapshot, item.VariantAttributesSnapshot,
-			item.UnitPriceCentsSnapshot, item.UnitCostCentsSnapshot, item.Quantity, item.SubtotalCents,
+			item.OriginalUnitPriceCentsSnapshot, item.UnitPriceCentsSnapshot, item.UnitCostCentsSnapshot,
+			item.DiscountReason, item.Quantity, item.SubtotalCents,
 		).Scan(&item.ID)
 		if err != nil {
 			return domain.Order{}, false, err
@@ -1052,7 +1082,8 @@ func (r *OrderRepository) GetTodayDashboard(ctx context.Context) (TodayDashboard
 	err := r.pool.QueryRow(ctx, `
 		WITH tz AS (
 			SELECT timezone,
-			       (date_trunc('day', NOW() AT TIME ZONE timezone) AT TIME ZONE timezone) AS day_start
+			       (date_trunc('day', NOW() AT TIME ZONE timezone) AT TIME ZONE timezone) AS day_start,
+			       (NOW() AT TIME ZONE timezone)::date AS local_today
 			FROM store_settings
 			WHERE id = 1
 		)
@@ -1061,8 +1092,13 @@ func (r *OrderRepository) GetTodayDashboard(ctx context.Context) (TodayDashboard
 			COALESCE((
 				SELECT SUM(o.total_cents)
 				FROM orders o, tz
-				WHERE o.status IN ('paid', 'preparing', 'shipped', 'ready_for_pickup')
+				WHERE o.payment_method <> 'current_account'
+				  AND o.status IN ('paid', 'preparing', 'shipped', 'ready_for_pickup')
 				  AND COALESCE(o.paid_at, o.occurred_at, o.created_at) >= tz.day_start
+			), 0) + COALESCE((
+				SELECT SUM(p.amount_cents)
+				FROM current_account_payments p, tz
+				WHERE p.paid_at >= tz.day_start
 			), 0),
 			(
 				SELECT COUNT(*)
@@ -1083,6 +1119,27 @@ func (r *OrderRepository) GetTodayDashboard(ctx context.Context) (TodayDashboard
 				FROM product_variants pv
 				JOIN products p ON p.id = pv.product_id
 				WHERE pv.deleted_at IS NULL AND p.deleted_at IS NULL AND pv.is_active = TRUE AND pv.stock > 0 AND pv.stock <= pv.min_stock
+			),
+			COALESCE((
+				SELECT SUM(e.total_cents - e.paid_cents)
+				FROM current_account_entries e
+				WHERE e.status = 'open'
+			), 0),
+			(
+				SELECT COUNT(*)
+				FROM current_account_installments i
+				JOIN current_account_entries e ON e.id = i.entry_id, tz
+				WHERE e.status = 'open'
+				  AND i.status IN ('pending', 'partial')
+				  AND i.due_date = tz.local_today
+			),
+			(
+				SELECT COUNT(*)
+				FROM current_account_installments i
+				JOIN current_account_entries e ON e.id = i.entry_id, tz
+				WHERE e.status = 'open'
+				  AND i.status IN ('pending', 'partial')
+				  AND i.due_date < tz.local_today
 			)
 		FROM tz
 	`).Scan(
@@ -1093,6 +1150,9 @@ func (r *OrderRepository) GetTodayDashboard(ctx context.Context) (TodayDashboard
 		&dash.FairPendingReviewCount,
 		&dash.OutOfStockVariantsCount,
 		&dash.LowStockVariantsCount,
+		&dash.CurrentAccountsReceivableCents,
+		&dash.CurrentAccountsDueTodayCount,
+		&dash.CurrentAccountsOverdueCount,
 	)
 	return dash, err
 }
@@ -1116,14 +1176,15 @@ func (r *OrderRepository) FindAdminByEmail(ctx context.Context, email string) (d
 func (r *OrderRepository) fetchOrderItems(ctx context.Context, orderIDs []string, includeCost bool) (map[string][]domain.OrderItem, error) {
 	query := `
 		SELECT id, order_id, variant_id, product_name_snapshot, variant_attributes_snapshot,
-		       unit_price_cents_snapshot, quantity, subtotal_cents
+		       original_unit_price_cents_snapshot, unit_price_cents_snapshot, discount_reason, quantity, subtotal_cents
 		FROM order_items
 		WHERE order_id = ANY($1)
 	`
 	if includeCost {
 		query = `
 			SELECT id, order_id, variant_id, product_name_snapshot, variant_attributes_snapshot,
-			       unit_price_cents_snapshot, unit_cost_cents_snapshot, quantity, subtotal_cents
+			       original_unit_price_cents_snapshot, unit_price_cents_snapshot, unit_cost_cents_snapshot,
+			       discount_reason, quantity, subtotal_cents
 			FROM order_items
 			WHERE order_id = ANY($1)
 		`
@@ -1140,16 +1201,17 @@ func (r *OrderRepository) fetchOrderItems(ctx context.Context, orderIDs []string
 		if includeCost {
 			if err := rows.Scan(
 				&item.ID, &item.OrderID, &item.VariantID, &item.ProductNameSnapshot,
-				&item.VariantAttributesSnapshot, &item.UnitPriceCentsSnapshot, &item.UnitCostCentsSnapshot,
-				&item.Quantity, &item.SubtotalCents,
+				&item.VariantAttributesSnapshot, &item.OriginalUnitPriceCentsSnapshot,
+				&item.UnitPriceCentsSnapshot, &item.UnitCostCentsSnapshot,
+				&item.DiscountReason, &item.Quantity, &item.SubtotalCents,
 			); err != nil {
 				return nil, err
 			}
 		} else {
 			if err := rows.Scan(
 				&item.ID, &item.OrderID, &item.VariantID, &item.ProductNameSnapshot,
-				&item.VariantAttributesSnapshot, &item.UnitPriceCentsSnapshot,
-				&item.Quantity, &item.SubtotalCents,
+				&item.VariantAttributesSnapshot, &item.OriginalUnitPriceCentsSnapshot,
+				&item.UnitPriceCentsSnapshot, &item.DiscountReason, &item.Quantity, &item.SubtotalCents,
 			); err != nil {
 				return nil, err
 			}

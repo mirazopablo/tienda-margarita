@@ -321,7 +321,29 @@ export function ProductCard({
 
         <div className="mt-auto flex items-end justify-between gap-3 pt-5">
           <div>
-            <p className="text-lg font-bold text-foreground">
+            {activeVariant.list_price_cents != null &&
+              activeVariant.list_price_cents > activeVariant.price_cents && (
+                <div className="flex items-center gap-1.5 text-xs">
+                  <s className="tabular-nums text-muted">
+                    {formatPriceCents(
+                      activeVariant.list_price_cents,
+                      storeConfig.locale,
+                      storeConfig.currency,
+                    )}
+                  </s>
+                  <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                    -
+                    {Math.round(
+                      ((activeVariant.list_price_cents -
+                        activeVariant.price_cents) /
+                        activeVariant.list_price_cents) *
+                        100,
+                    )}
+                    % OFF
+                  </span>
+                </div>
+              )}
+            <p className="text-lg font-bold tabular-nums text-foreground">
               {formatPriceCents(
                 activeVariant.price_cents,
                 storeConfig.locale,
