@@ -12,6 +12,11 @@ import type {
   Order,
   OrderStatus,
   Product,
+  PromoChannelScope,
+  PromoScopeType,
+  PromoType,
+  Promotion,
+  PromotionPreviewResult,
   PublicReviewsResponse,
   Review,
   ReviewInviteContext,
@@ -594,4 +599,70 @@ export function adminGetCurrentAccountReminders(
     `/api/v1/admin/current-accounts/reminders/upcoming?days=${days}`,
     { cache: "no-store" },
   );
+}
+
+export function getActivePublicPromotions(): Promise<Promotion[]> {
+  return apiFetch<Promotion[]>("/api/v1/promotions/active", {
+    cache: "no-store",
+  });
+}
+
+export function previewPromotions(payload: {
+  items: { variant_id: string; quantity: number }[];
+  coupon_code?: string;
+}): Promise<PromotionPreviewResult> {
+  return apiFetch<PromotionPreviewResult>("/api/v1/promotions/preview", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface UpsertPromotionPayload {
+  name: string;
+  description?: string;
+  promo_type: PromoType;
+  scope_type: PromoScopeType;
+  target_id?: string | null;
+  channel_scope: PromoChannelScope;
+  code?: string | null;
+  discount_percent?: number | null;
+  discount_cents?: number | null;
+  buy_qty?: number | null;
+  pay_qty?: number | null;
+  min_order_cents: number;
+  max_uses?: number | null;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  is_active: boolean;
+}
+
+export function adminListPromotions(): Promise<Promotion[]> {
+  return apiFetch<Promotion[]>("/api/v1/admin/promotions", {
+    cache: "no-store",
+  });
+}
+
+export function adminCreatePromotion(
+  payload: UpsertPromotionPayload,
+): Promise<Promotion> {
+  return apiFetch<Promotion>("/api/v1/admin/promotions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminUpdatePromotion(
+  id: string,
+  payload: UpsertPromotionPayload,
+): Promise<Promotion> {
+  return apiFetch<Promotion>(`/api/v1/admin/promotions/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function adminDeletePromotion(id: string): Promise<void> {
+  return apiFetch<void>(`/api/v1/admin/promotions/${id}`, {
+    method: "DELETE",
+  });
 }

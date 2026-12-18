@@ -130,6 +130,8 @@ export interface Order {
   subtotal_cents?: number;
   discount_cents?: number;
   total_cents: number;
+  promotion_id?: string | null;
+  coupon_code?: string;
   transfer_sender_name?: string;
   receipt_url?: string;
   receipt_uploaded_at?: string | null;
@@ -148,6 +150,7 @@ export interface CreateOrderPayload {
   delivery_type: DeliveryType;
   shipping_address: string;
   customer_notes: string;
+  coupon_code?: string;
   items: { variant_id: string; quantity: number }[];
 }
 
@@ -335,6 +338,41 @@ export interface CurrentAccountReminderSummary {
   upcoming_count: number;
   upcoming_cents: number;
   items: CurrentAccountReminderItem[];
+}
+
+export type PromoType = "percentage" | "fixed_amount" | "buy_x_get_y";
+export type PromoScopeType = "store" | "category" | "product" | "variant";
+export type PromoChannelScope = "all" | "web_only" | "pos_only";
+
+export interface Promotion {
+  id: string;
+  name: string;
+  description?: string;
+  promo_type: PromoType;
+  scope_type: PromoScopeType;
+  target_id?: string | null;
+  channel_scope: PromoChannelScope;
+  code?: string | null;
+  discount_percent?: number | null;
+  discount_cents?: number | null;
+  buy_qty?: number | null;
+  pay_qty?: number | null;
+  min_order_cents: number;
+  max_uses?: number | null;
+  uses_count: number;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PromotionPreviewResult {
+  subtotal_cents: number;
+  discount_cents: number;
+  total_cents: number;
+  applied_promotion?: Promotion | null;
+  coupon_code?: string;
 }
 
 export function formatPriceCents(
