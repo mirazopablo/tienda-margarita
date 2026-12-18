@@ -2,6 +2,7 @@ export type OrderStatus =
   | "pending_transfer"
   | "receipt_uploaded"
   | "fair_pending_review"
+  | "on_account"
   | "paid"
   | "preparing"
   | "shipped"
@@ -61,6 +62,7 @@ export interface ProductVariant {
   product_id: string;
   sku: string;
   price_cents: number;
+  list_price_cents?: number | null;
   cost_cents?: number | null;
   stock: number;
   attributes: Record<string, string>;
@@ -98,8 +100,10 @@ export interface OrderItem {
   variant_id?: string | null;
   product_name_snapshot: string;
   variant_attributes_snapshot: Record<string, string>;
+  original_unit_price_cents_snapshot?: number | null;
   unit_price_cents_snapshot: number;
   unit_cost_cents_snapshot?: number | null;
+  discount_reason?: string;
   quantity: number;
   subtotal_cents: number;
 }
@@ -115,8 +119,16 @@ export interface Order {
   delivery_type: DeliveryType;
   shipping_address?: string;
   customer_notes?: string;
-  payment_method: "bank_transfer";
+  payment_method:
+    | "bank_transfer"
+    | "cash"
+    | "transfer"
+    | "mp"
+    | "card"
+    | "current_account";
   status: OrderStatus;
+  subtotal_cents?: number;
+  discount_cents?: number;
   total_cents: number;
   transfer_sender_name?: string;
   receipt_url?: string;
@@ -217,6 +229,112 @@ export interface ReviewInviteLinkResponse {
   review_url: string;
   whatsapp_url?: string;
   expires_at: string;
+}
+
+export type CurrentAccountPricingTier = "list" | "cash" | "custom";
+export type CurrentAccountPaymentMethod = "cash" | "transfer" | "mp" | "card";
+
+export interface CurrentAccount {
+  id: string;
+  customer_id?: string | null;
+  full_name: string;
+  phone: string;
+  dni?: string;
+  notes?: string;
+  is_active: boolean;
+  balance_cents: number;
+  open_entries_count: number;
+  overdue_installments_count: number;
+  next_due_date?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CurrentAccountInstallment {
+  id: string;
+  entry_id: string;
+  installment_number: number;
+  amount_cents: number;
+  paid_cents: number;
+  remaining_cents: number;
+  due_date: string;
+  status: "pending" | "partial" | "paid" | "cancelled";
+  is_overdue: boolean;
+  paid_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CurrentAccountPayment {
+  id: string;
+  account_id: string;
+  entry_id: string;
+  installment_id?: string | null;
+  amount_cents: number;
+  payment_method: CurrentAccountPaymentMethod;
+  receipt_url?: string;
+  notes?: string;
+  recorded_by?: string | null;
+  paid_at: string;
+  created_at: string;
+}
+
+export interface CurrentAccountEntry {
+  id: string;
+  account_id: string;
+  order_id: string;
+  order_number: string;
+  pricing_tier: CurrentAccountPricingTier;
+  total_cents: number;
+  paid_cents: number;
+  remaining_cents: number;
+  installments_count: number;
+  status: "open" | "paid" | "cancelled";
+  notes?: string;
+  created_by?: string | null;
+  items?: OrderItem[];
+  installments?: CurrentAccountInstallment[];
+  payments?: CurrentAccountPayment[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CurrentAccountDetail {
+  account: CurrentAccount;
+  entries: CurrentAccountEntry[];
+  payments: CurrentAccountPayment[];
+}
+
+export interface CurrentAccountReminderItem {
+  account_id: string;
+  account_name: string;
+  account_phone: string;
+  entry_id: string;
+  order_number: string;
+  installment_id: string;
+  installment_number: number;
+  installments_count: number;
+  amount_cents: number;
+  paid_cents: number;
+  remaining_cents: number;
+  due_date: string;
+  days_delta: number;
+  bucket: "overdue" | "due_today" | "upcoming";
+  whatsapp_url?: string;
+}
+
+export interface CurrentAccountReminderSummary {
+  reference_date: string;
+  timezone: string;
+  overdue_count: number;
+  overdue_cents: number;
+  due_today_count: number;
+  due_today_cents: number;
+  due_tomorrow_count: number;
+  due_tomorrow_cents: number;
+  upcoming_count: number;
+  upcoming_cents: number;
+  items: CurrentAccountReminderItem[];
 }
 
 export function formatPriceCents(

@@ -73,6 +73,9 @@ function VariantRow({
   const [pricePesos, setPricePesos] = useState(
     centsToPesosInput(variant.price_cents),
   );
+  const [listPricePesos, setListPricePesos] = useState(
+    centsToPesosInput(variant.list_price_cents),
+  );
   const [markupInput, setMarkupInput] = useState(() => {
     const pct = calculateMarkupFromPrice(
       variant.cost_cents,
@@ -137,6 +140,7 @@ function VariantRow({
 
   const parsedCostCents = parsePesosToCents(costPesos);
   const parsedPriceCents = parsePesosToCents(pricePesos) ?? 0;
+  const parsedListPriceCents = parsePesosToCents(listPricePesos);
   const summary = computePricingSummary(parsedCostCents, parsedPriceCents);
 
   async function handleSave() {
@@ -144,6 +148,7 @@ function VariantRow({
     try {
       await adminUpdateVariant(variant.id, {
         price_cents: parsedPriceCents,
+        list_price_cents: parsedListPriceCents,
         cost_cents: parsedCostCents,
         stock: Math.max(0, Math.round(Number(stock) || 0)),
         is_active: variant.is_active,
@@ -226,7 +231,7 @@ function VariantRow({
           )}
 
           <label className="flex items-center gap-1 text-muted">
-            Venta $
+            Contado $
             <input
               type="number"
               inputMode="decimal"
@@ -240,6 +245,20 @@ function VariantRow({
                   ? "bg-subtle text-muted"
                   : "bg-surface"
               }`}
+            />
+          </label>
+
+          <label className="flex items-center gap-1 text-muted">
+            Lista $
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="any"
+              placeholder="—"
+              value={listPricePesos}
+              onChange={(e) => setListPricePesos(e.target.value)}
+              className="w-24 rounded border border-border bg-surface px-2 py-1.5 text-base tabular-nums text-foreground sm:py-1 sm:text-xs"
             />
           </label>
 
@@ -298,6 +317,7 @@ export function AdminCatalogTab() {
   const [costPesos, setCostPesos] = useState("");
   const [markupInput, setMarkupInput] = useState("50");
   const [pricePesos, setPricePesos] = useState("");
+  const [listPricePesos, setListPricePesos] = useState("");
   const [stock, setStock] = useState("10");
   const [presentation, setPresentation] = useState("Estándar");
   const [stagedPhotos, setStagedPhotos] = useState<StagedPhoto[]>([]);
@@ -469,6 +489,7 @@ export function AdminCatalogTab() {
 
   const newCostCents = parsePesosToCents(costPesos);
   const newPriceCents = parsePesosToCents(pricePesos);
+  const newListPriceCents = parsePesosToCents(listPricePesos);
   const newPricingSummary =
     newPriceCents != null
       ? computePricingSummary(newCostCents, newPriceCents)
@@ -494,6 +515,7 @@ export function AdminCatalogTab() {
         description: description.trim(),
         sku: "",
         price_cents: newPriceCents,
+        list_price_cents: newListPriceCents,
         cost_cents: newCostCents,
         stock: Math.max(0, Math.round(Number(stock) || 0)),
         attributes: { presentacion: presentation.trim() || "Estándar" },
@@ -516,6 +538,7 @@ export function AdminCatalogTab() {
       setCostPesos("");
       setMarkupInput("50");
       setPricePesos("");
+      setListPricePesos("");
       setStock("10");
       setPresentation("Estándar");
       clearStagedPhotos();
@@ -739,7 +762,7 @@ export function AdminCatalogTab() {
             </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-3">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label className="block text-xs font-medium text-muted">
                 Costo (en pesos, opcional)
@@ -780,7 +803,7 @@ export function AdminCatalogTab() {
 
             <div>
               <label className="block text-xs font-medium text-muted">
-                Precio de venta (en pesos) *
+                Precio contado (pesos) *
               </label>
               <input
                 type="number"
@@ -797,6 +820,22 @@ export function AdminCatalogTab() {
                     ? "bg-subtle text-muted"
                     : "bg-surface"
                 }`}
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-muted">
+                Precio lista / cuotas (opcional)
+              </label>
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                value={listPricePesos}
+                onChange={(e) => setListPricePesos(e.target.value)}
+                placeholder="Ej. 10000"
+                className="mt-1 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm tabular-nums"
               />
             </div>
           </div>
