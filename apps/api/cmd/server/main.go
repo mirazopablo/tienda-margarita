@@ -58,6 +58,7 @@ func main() {
 	pushRepo := repository.NewPushTokenRepository(pool)
 	reviewRepo := repository.NewReviewRepository(pool)
 	currentAccountRepo := repository.NewCurrentAccountRepository(pool)
+	promotionRepo := repository.NewPromotionRepository(pool)
 
 	tgNotifier := notify.NewTelegramNotifier(cfg.TelegramBotToken, cfg.TelegramChatID)
 	if tgNotifier.Enabled() {
@@ -81,6 +82,7 @@ func main() {
 	orderHandler := handler.NewOrderHandler(orderRepo, store, dispatcher)
 	reviewHandler := handler.NewReviewHandler(reviewRepo, dispatcher, cfg.StorefrontURL)
 	currentAccountHandler := handler.NewCurrentAccountHandler(currentAccountRepo, catalogRepo)
+	promotionHandler := handler.NewPromotionHandler(promotionRepo)
 	notify.StartCurrentAccountReminderWorker(ctx, currentAccountRepo.TryClaimDailyReminderRun, dispatcher, 9, 15*time.Minute)
 	adminHandler := handler.NewAdminHandler(
 		orderRepo,
@@ -117,6 +119,8 @@ func main() {
 	mux.HandleFunc("GET /api/v1/categories", catalogHandler.ListCategories)
 	mux.HandleFunc("GET /api/v1/products", catalogHandler.ListProducts)
 	mux.HandleFunc("GET /api/v1/products/{slug}", catalogHandler.GetProductBySlug)
+	mux.HandleFunc("GET /api/v1/promotions/active", promotionHandler.ListActivePublic)
+	mux.HandleFunc("POST /api/v1/promotions/preview", promotionHandler.PreviewCart)
 
 	// Public checkout & receipt upload endpoints
 	mux.HandleFunc("POST /api/v1/orders", orderHandler.CreateOrder)
@@ -152,6 +156,11 @@ func main() {
 	adminMux.HandleFunc("POST /api/v1/admin/current-accounts/{id}/sales", currentAccountHandler.CreateSale)
 	adminMux.HandleFunc("POST /api/v1/admin/current-accounts/{id}/payments", currentAccountHandler.RecordPayment)
 	adminMux.HandleFunc("POST /api/v1/admin/current-accounts/entries/{entryId}/cancel", auth.RequireAdminOnly(currentAccountHandler.CancelEntry))
+	adminMux.HandleFunc("GET /api/v1/admin/promotions", promotionHandler.ListAdmin)
+	adminMux.HandleFunc("POST /api/v1/admin/promotions", auth.RequireAdminOnly(promotionHandler.Create))
+	adminMux.HandleFunc("PUT /api/v1/admin/promotions/{id}", auth.RequireAdminOnly(promotionHandler.Update))
+	adminMux.HandleFunc("PATCH /api/v1/admin/promotions/{id}", auth.RequireAdminOnly(promotionHandler.Update))
+	adminMux.HandleFunc("DELETE /api/v1/admin/promotions/{id}", auth.RequireAdminOnly(promotionHandler.Delete))
 	adminMux.HandleFunc("GET /api/v1/admin/dashboard/today", adminHandler.GetTodayDashboard)
 	adminMux.HandleFunc("PUT /api/v1/admin/store/settings", auth.RequireAdminOnly(adminHandler.UpdateStoreSettings))
 	adminMux.HandleFunc("PUT /api/v1/admin/store/branding", auth.RequireAdminOnly(adminHandler.UpdateStoreBranding))

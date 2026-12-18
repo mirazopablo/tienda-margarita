@@ -2,11 +2,17 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { storeConfig } from "@/config/store.config";
-import { ApiError, createOrder, uploadOrderReceipt } from "@/services/api";
+import {
+  ApiError,
+  createOrder,
+  previewPromotions,
+  uploadOrderReceipt,
+} from "@/services/api";
 import {
   formatPriceCents,
   type DeliveryType,
   type Order,
+  type PromotionPreviewResult,
   type StoreSettings,
 } from "@/types/store";
 
@@ -57,6 +63,12 @@ export function CartDialog({
   const [receiptUploaded, setReceiptUploaded] = useState(false);
   const [receiptError, setReceiptError] = useState("");
   const [copiedAlias, setCopiedAlias] = useState(false);
+  const [couponInput, setCouponInput] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState("");
+  const [promoPreview, setPromoPreview] =
+    useState<PromotionPreviewResult | null>(null);
+  const [couponError, setCouponError] = useState("");
+  const [checkingCoupon, setCheckingCoupon] = useState(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -69,10 +81,81 @@ export function CartDialog({
     }
   }, [open]);
 
-  const totalCents = items.reduce(
+  useEffect(() => {
+    if (!open || items.length === 0) return;
+    let active = true;
+    async function runPreview() {
+      try {
+        const res = await previewPromotions({
+          items: items.map((i) => ({
+            variant_id: i.variantId,
+            quantity: i.quantity,
+          })),
+          coupon_code: appliedCoupon || undefined,
+        });
+        if (!active) return;
+        setPromoPreview(res);
+        setCouponError("");
+      } catch (err) {
+        if (!active) return;
+        if (appliedCoupon) {
+          setCouponError(
+            err instanceof ApiError
+              ? err.message
+              : "El cupón no aplica a este carrito.",
+          );
+          setAppliedCoupon("");
+        }
+        setPromoPreview(null);
+      }
+    }
+    void runPreview();
+    return () => {
+      active = false;
+    };
+  }, [open, items, appliedCoupon]);
+
+  const subtotalCents = items.reduce(
     (sum, item) => sum + item.unitPriceCents * item.quantity,
     0,
   );
+  const discountCents =
+    items.length > 0 && promoPreview ? promoPreview.discount_cents : 0;
+  const totalCents =
+    items.length > 0 && promoPreview ? promoPreview.total_cents : subtotalCents;
+
+  async function handleApplyCoupon() {
+    const code = couponInput.trim().toUpperCase();
+    if (!code || items.length === 0) return;
+    setCheckingCoupon(true);
+    setCouponError("");
+    try {
+      const res = await previewPromotions({
+        items: items.map((i) => ({
+          variant_id: i.variantId,
+          quantity: i.quantity,
+        })),
+        coupon_code: code,
+      });
+      setPromoPreview(res);
+      setAppliedCoupon(code);
+      setCouponInput(code);
+    } catch (err) {
+      setCouponError(
+        err instanceof ApiError
+          ? err.message
+          : "No pudimos validar ese cupón.",
+      );
+    } finally {
+      setCheckingCoupon(false);
+    }
+  }
+
+  function handleClearCoupon() {
+    setAppliedCoupon("");
+    setCouponInput("");
+    setCouponError("");
+  }
 
   const bankName =
     storeSettings?.bank_name || storeConfig.bankDemo.bankName;
@@ -115,12 +198,16 @@ export function CartDialog({
         shipping_address:
           deliveryType === "shipping" ? shippingAddress.trim() : "",
         customer_notes: customerNotes.trim(),
+        coupon_code: appliedCoupon || undefined,
         items: items.map((i) => ({
           variant_id: i.variantId,
           quantity: i.quantity,
         })),
       });
       setCreatedOrder(order);
+      setAppliedCoupon("");
+      setCouponInput("");
+      setPromoPreview(null);
       setStep("confirmed");
       onClearCart();
     } catch (err) {
@@ -274,8 +361,72 @@ export function CartDialog({
             )}
 
             {items.length > 0 && (
-              <div className="mt-6 border-t border-border pt-4">
-                <div className="flex items-center justify-between text-base font-semibold">
+              <div className="mt-6 space-y-3 border-t border-border pt-4">
+                <div className="space-y-1.5">
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={couponInput}
+                      onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                      placeholder="Código de cupón (opcional)"
+                      className="min-w-0 flex-1 rounded-md border border-border bg-background px-3 py-2 text-xs uppercase placeholder:normal-case focus:border-primary focus:outline-none"
+                    />
+                    {appliedCoupon ? (
+                      <button
+                        type="button"
+                        onClick={handleClearCoupon}
+                        className="rounded-md border border-border px-3 py-2 text-xs font-medium text-muted hover:bg-subtle hover:text-foreground"
+                      >
+                        Quitar
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={checkingCoupon || !couponInput.trim()}
+                        onClick={() => void handleApplyCoupon()}
+                        className="rounded-md border border-border bg-background px-3.5 py-2 text-xs font-semibold text-foreground hover:bg-subtle disabled:opacity-50"
+                      >
+                        {checkingCoupon ? "..." : "Aplicar"}
+                      </button>
+                    )}
+                  </div>
+                  {couponError && (
+                    <p className="text-xs text-red-700">{couponError}</p>
+                  )}
+                </div>
+
+                {discountCents > 0 && (
+                  <div className="space-y-1 text-xs tabular-nums">
+                    <div className="flex items-center justify-between text-muted">
+                      <span>Subtotal</span>
+                      <span>
+                        {formatPriceCents(
+                          subtotalCents,
+                          storeConfig.locale,
+                          storeConfig.currency,
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between font-semibold text-emerald-700">
+                      <span>
+                        Descuento{" "}
+                        {promoPreview?.applied_promotion?.name
+                          ? `(${promoPreview.applied_promotion.name})`
+                          : ""}
+                      </span>
+                      <span>
+                        -
+                        {formatPriceCents(
+                          discountCents,
+                          storeConfig.locale,
+                          storeConfig.currency,
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between text-base font-semibold tabular-nums">
                   <span>Total estimado</span>
                   <span>
                     {formatPriceCents(
@@ -285,13 +436,13 @@ export function CartDialog({
                     )}
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-muted">
+                <p className="text-xs text-muted">
                   Pago por transferencia bancaria y confirmación manual.
                 </p>
                 <button
                   type="button"
                   onClick={() => setStep("checkout")}
-                  className="mt-4 w-full rounded-theme bg-primary py-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary-hover"
+                  className="w-full rounded-theme bg-primary py-3 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary-hover"
                 >
                   Continuar al checkout
                 </button>

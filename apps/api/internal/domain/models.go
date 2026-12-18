@@ -130,6 +130,7 @@ type StoreModules struct {
 	PushNotifications bool `json:"push_notifications"`
 	Reviews           bool `json:"reviews"`
 	CurrentAccounts   bool `json:"current_accounts"`
+	Promotions        bool `json:"promotions"`
 }
 
 // CatalogAttributeSchema defines a suggested dynamic attribute for a store's business type.
@@ -229,6 +230,8 @@ type Order struct {
 	SubtotalCents      int64        `json:"subtotal_cents"`
 	DiscountCents      int64        `json:"discount_cents"`
 	TotalCents         int64        `json:"total_cents"`
+	PromotionID        *string      `json:"promotion_id,omitempty"`
+	CouponCode         string       `json:"coupon_code,omitempty"`
 	StockConflict      bool         `json:"stock_conflict"`
 	StockDeducted      bool         `json:"stock_deducted"`
 	OccurredAt         time.Time    `json:"occurred_at"`
@@ -434,4 +437,53 @@ type CurrentAccountReminderSummary struct {
 	UpcomingCount     int                          `json:"upcoming_count"`
 	UpcomingCents     int64                        `json:"upcoming_cents"`
 	Items             []CurrentAccountReminderItem `json:"items"`
+}
+
+// Promotion constants for types, scopes, and channel targeting.
+const (
+	PromoTypePercentage  = "percentage"
+	PromoTypeFixedAmount = "fixed_amount"
+	PromoTypeBuyXGetY    = "buy_x_get_y"
+
+	PromoScopeStore    = "store"
+	PromoScopeCategory = "category"
+	PromoScopeProduct  = "product"
+	PromoScopeVariant  = "variant"
+
+	PromoChannelAll     = "all"
+	PromoChannelWebOnly = "web_only"
+	PromoChannelPOSOnly = "pos_only"
+)
+
+// Promotion represents a store-defined automatic discount or coupon code.
+type Promotion struct {
+	ID              string     `json:"id"`
+	Name            string     `json:"name"`
+	Description     string     `json:"description,omitempty"`
+	PromoType       string     `json:"promo_type"`
+	ScopeType       string     `json:"scope_type"`
+	TargetID        *string    `json:"target_id,omitempty"`
+	ChannelScope    string     `json:"channel_scope"`
+	Code            *string    `json:"code,omitempty"`
+	DiscountPercent *float64   `json:"discount_percent,omitempty"`
+	DiscountCents   *int64     `json:"discount_cents,omitempty"`
+	BuyQty          *int       `json:"buy_qty,omitempty"`
+	PayQty          *int       `json:"pay_qty,omitempty"`
+	MinOrderCents   int64      `json:"min_order_cents"`
+	MaxUses         *int       `json:"max_uses,omitempty"`
+	UsesCount       int        `json:"uses_count"`
+	StartsAt        *time.Time `json:"starts_at,omitempty"`
+	EndsAt          *time.Time `json:"ends_at,omitempty"`
+	IsActive        bool       `json:"is_active"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+// PromotionPreviewResult holds the server-side evaluated discount for a cart or checkout.
+type PromotionPreviewResult struct {
+	SubtotalCents    int64      `json:"subtotal_cents"`
+	DiscountCents    int64      `json:"discount_cents"`
+	TotalCents       int64      `json:"total_cents"`
+	AppliedPromotion *Promotion `json:"applied_promotion,omitempty"`
+	CouponCode       string     `json:"coupon_code,omitempty"`
 }

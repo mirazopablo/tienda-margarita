@@ -9,11 +9,13 @@ import {
   type Product,
   type ProductImage,
   type ProductVariant,
+  type Promotion,
 } from "@/types/store";
 
 interface ProductCardProps {
   product: Product;
   categoryName: string;
+  activePromotions?: Promotion[];
   priority?: boolean;
   onAddToCart: (product: Product, variant: ProductVariant) => void;
   onOpenGallery?: (
@@ -41,9 +43,26 @@ function getOrderedImages(images?: ProductImage[]): ProductImage[] {
     });
 }
 
+function formatPromoBadge(promo: Promotion): string {
+  if (promo.promo_type === "percentage" && promo.discount_percent) {
+    const pct = Number.isInteger(promo.discount_percent)
+      ? String(promo.discount_percent)
+      : promo.discount_percent.toFixed(1).replace(/\.0$/, "");
+    return `${pct}% OFF`;
+  }
+  if (promo.promo_type === "buy_x_get_y" && promo.buy_qty && promo.pay_qty) {
+    return `${promo.buy_qty}x${promo.pay_qty}`;
+  }
+  if (promo.promo_type === "fixed_amount" && promo.discount_cents) {
+    return `${formatPriceCents(promo.discount_cents)} OFF`;
+  }
+  return promo.name;
+}
+
 export function ProductCard({
   product,
   categoryName,
+  activePromotions = [],
   priority = false,
   onAddToCart,
   onOpenGallery,
@@ -74,6 +93,12 @@ export function ProductCard({
   }
 
   const outOfStock = activeVariant.stock <= 0;
+  const matchingPromo = activePromotions.find((p) => {
+    if (p.scope_type === "variant") return p.target_id === activeVariant.id;
+    if (p.scope_type === "product") return p.target_id === product.id;
+    if (p.scope_type === "category") return p.target_id === product.category_id;
+    return p.scope_type === "store";
+  });
 
   function handleAdd() {
     if (!activeVariant || outOfStock) return;
@@ -140,9 +165,16 @@ export function ProductCard({
         onTouchEnd={handleTouchEnd}
         className="group relative flex aspect-4/3 items-center justify-center overflow-hidden bg-subtle/70"
       >
-        <span className="pointer-events-none absolute top-3 left-3 z-10 rounded-full border border-border bg-surface/90 px-3 py-1 text-xs font-medium text-foreground">
-          {categoryName}
-        </span>
+        <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-wrap gap-1.5">
+          <span className="rounded-full border border-border bg-surface/90 px-3 py-1 text-xs font-medium text-foreground">
+            {categoryName}
+          </span>
+          {matchingPromo && (
+            <span className="rounded-full bg-primary px-2.5 py-1 text-[11px] font-bold text-primary-foreground shadow-xs">
+              {formatPromoBadge(matchingPromo)}
+            </span>
+          )}
+        </div>
 
         {hasMultipleImages && (
           <span className="pointer-events-none absolute top-3 right-3 z-10 rounded-full bg-black/65 px-2.5 py-0.5 text-[11px] font-semibold text-white backdrop-blur-xs">
