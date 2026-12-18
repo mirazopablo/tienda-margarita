@@ -32,10 +32,11 @@ type AdminCreateProductInput struct {
 	CategoryID  *string         `json:"category_id"`
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
-	SKU         string          `json:"sku"`
-	Barcode     *string         `json:"barcode"`
-	PriceCents  int64           `json:"price_cents"`
-	CostCents   *int64          `json:"cost_cents"`
+	SKU            string          `json:"sku"`
+	Barcode        *string         `json:"barcode"`
+	PriceCents     int64           `json:"price_cents"`
+	ListPriceCents *int64          `json:"list_price_cents"`
+	CostCents      *int64          `json:"cost_cents"`
 	Stock       int             `json:"stock"`
 	MinStock    int             `json:"min_stock"`
 	Attributes  json.RawMessage `json:"attributes"`
@@ -50,25 +51,28 @@ type AdminUpdateProductInput struct {
 }
 
 type AdminVariantInput struct {
-	SKU        string          `json:"sku"`
-	Barcode    *string         `json:"barcode"`
-	PriceCents int64           `json:"price_cents"`
-	CostCents  *int64          `json:"cost_cents"`
-	Stock      int             `json:"stock"`
-	MinStock   int             `json:"min_stock"`
-	Attributes json.RawMessage `json:"attributes"`
-	IsActive   bool            `json:"is_active"`
+	SKU            string          `json:"sku"`
+	Barcode        *string         `json:"barcode"`
+	PriceCents     int64           `json:"price_cents"`
+	ListPriceCents *int64          `json:"list_price_cents"`
+	CostCents      *int64          `json:"cost_cents"`
+	Stock          int             `json:"stock"`
+	MinStock       int             `json:"min_stock"`
+	Attributes     json.RawMessage `json:"attributes"`
+	IsActive       bool            `json:"is_active"`
 }
 
 type AdminUpdateVariantInput struct {
-	PriceCents   int64
-	CostCents    *int64
-	HasCostCents bool
-	Stock        int
-	IsActive     bool
-	Barcode      *string
-	HasBarcode   bool
-	MinStock     *int
+	PriceCents        int64
+	ListPriceCents    *int64
+	HasListPriceCents bool
+	CostCents         *int64
+	HasCostCents      bool
+	Stock             int
+	IsActive          bool
+	Barcode           *string
+	HasBarcode        bool
+	MinStock          *int
 }
 
 type AdminAddImageInput struct {
@@ -245,7 +249,7 @@ func (r *CatalogAdminRepository) ListAllProducts(ctx context.Context) ([]domain.
 	}
 
 	vRows, err := r.pool.Query(ctx, `
-		SELECT id, product_id, sku, barcode, price_cents, cost_cents, stock, min_stock, attributes, is_active, created_at, updated_at
+		SELECT id, product_id, sku, barcode, price_cents, list_price_cents, cost_cents, stock, min_stock, attributes, is_active, created_at, updated_at
 		FROM product_variants
 		WHERE product_id = ANY($1) AND deleted_at IS NULL
 		ORDER BY price_cents ASC, sku ASC
@@ -256,7 +260,7 @@ func (r *CatalogAdminRepository) ListAllProducts(ctx context.Context) ([]domain.
 	for vRows.Next() {
 		var v domain.ProductVariant
 		if err := vRows.Scan(
-			&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.CostCents, &v.Stock, &v.MinStock,
+			&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.ListPriceCents, &v.CostCents, &v.Stock, &v.MinStock,
 			&v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
 		); err != nil {
 			vRows.Close()
@@ -399,7 +403,7 @@ func (r *CatalogAdminRepository) ListProductsPaginated(
 	}
 
 	vRows, err := r.pool.Query(ctx, `
-		SELECT id, product_id, sku, barcode, price_cents, cost_cents, stock, min_stock, attributes, is_active, created_at, updated_at
+		SELECT id, product_id, sku, barcode, price_cents, list_price_cents, cost_cents, stock, min_stock, attributes, is_active, created_at, updated_at
 		FROM product_variants
 		WHERE product_id = ANY($1) AND deleted_at IS NULL
 		ORDER BY price_cents ASC, sku ASC
@@ -410,7 +414,7 @@ func (r *CatalogAdminRepository) ListProductsPaginated(
 	for vRows.Next() {
 		var v domain.ProductVariant
 		if err := vRows.Scan(
-			&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.CostCents, &v.Stock, &v.MinStock,
+			&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.ListPriceCents, &v.CostCents, &v.Stock, &v.MinStock,
 			&v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
 		); err != nil {
 			vRows.Close()
@@ -505,11 +509,11 @@ func (r *CatalogAdminRepository) CreateProduct(ctx context.Context, input AdminC
 
 	var v domain.ProductVariant
 	err = tx.QueryRow(ctx, `
-		INSERT INTO product_variants (product_id, sku, barcode, price_cents, cost_cents, stock, min_stock, attributes, is_active)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE)
-		RETURNING id, product_id, sku, barcode, price_cents, cost_cents, stock, min_stock, attributes, is_active, created_at, updated_at
-	`, p.ID, sku, barcode, input.PriceCents, input.CostCents, input.Stock, input.MinStock, attrs).Scan(
-		&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.CostCents, &v.Stock, &v.MinStock,
+		INSERT INTO product_variants (product_id, sku, barcode, price_cents, list_price_cents, cost_cents, stock, min_stock, attributes, is_active)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE)
+		RETURNING id, product_id, sku, barcode, price_cents, list_price_cents, cost_cents, stock, min_stock, attributes, is_active, created_at, updated_at
+	`, p.ID, sku, barcode, input.PriceCents, input.ListPriceCents, input.CostCents, input.Stock, input.MinStock, attrs).Scan(
+		&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.ListPriceCents, &v.CostCents, &v.Stock, &v.MinStock,
 		&v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
 	)
 	if err != nil {
@@ -603,11 +607,11 @@ func (r *CatalogAdminRepository) AddVariant(ctx context.Context, productID strin
 
 	var v domain.ProductVariant
 	err := r.pool.QueryRow(ctx, `
-		INSERT INTO product_variants (product_id, sku, barcode, price_cents, cost_cents, stock, min_stock, attributes, is_active)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE)
-		RETURNING id, product_id, sku, barcode, price_cents, cost_cents, stock, min_stock, attributes, is_active, created_at, updated_at
-	`, productID, sku, barcode, input.PriceCents, input.CostCents, input.Stock, input.MinStock, attrs).Scan(
-		&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.CostCents, &v.Stock, &v.MinStock,
+		INSERT INTO product_variants (product_id, sku, barcode, price_cents, list_price_cents, cost_cents, stock, min_stock, attributes, is_active)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE)
+		RETURNING id, product_id, sku, barcode, price_cents, list_price_cents, cost_cents, stock, min_stock, attributes, is_active, created_at, updated_at
+	`, productID, sku, barcode, input.PriceCents, input.ListPriceCents, input.CostCents, input.Stock, input.MinStock, attrs).Scan(
+		&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.ListPriceCents, &v.CostCents, &v.Stock, &v.MinStock,
 		&v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
 	)
 	if err != nil {
@@ -621,16 +625,17 @@ func (r *CatalogAdminRepository) UpdateVariant(ctx context.Context, variantID st
 	err := r.pool.QueryRow(ctx, `
 		UPDATE product_variants
 		SET price_cents = $1,
-		    cost_cents = CASE WHEN $2 THEN $3 ELSE cost_cents END,
-		    stock = $4,
-		    is_active = $5,
-		    barcode = CASE WHEN $6 THEN $7 ELSE barcode END,
-		    min_stock = COALESCE($8, min_stock),
+		    list_price_cents = CASE WHEN $2 THEN $3 ELSE list_price_cents END,
+		    cost_cents = CASE WHEN $4 THEN $5 ELSE cost_cents END,
+		    stock = $6,
+		    is_active = $7,
+		    barcode = CASE WHEN $8 THEN $9 ELSE barcode END,
+		    min_stock = COALESCE($10, min_stock),
 		    updated_at = NOW()
-		WHERE id = $9 AND deleted_at IS NULL
-		RETURNING id, product_id, sku, barcode, price_cents, cost_cents, stock, min_stock, attributes, is_active, created_at, updated_at
-	`, input.PriceCents, input.HasCostCents, input.CostCents, input.Stock, input.IsActive, input.HasBarcode, normalizeOptionalText(input.Barcode), input.MinStock, variantID).Scan(
-		&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.CostCents, &v.Stock, &v.MinStock,
+		WHERE id = $11 AND deleted_at IS NULL
+		RETURNING id, product_id, sku, barcode, price_cents, list_price_cents, cost_cents, stock, min_stock, attributes, is_active, created_at, updated_at
+	`, input.PriceCents, input.HasListPriceCents, input.ListPriceCents, input.HasCostCents, input.CostCents, input.Stock, input.IsActive, input.HasBarcode, normalizeOptionalText(input.Barcode), input.MinStock, variantID).Scan(
+		&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.ListPriceCents, &v.CostCents, &v.Stock, &v.MinStock,
 		&v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -845,7 +850,7 @@ func (r *CatalogAdminRepository) FindVariantByCode(ctx context.Context, code str
 	err := r.pool.QueryRow(ctx, `
 		SELECT
 			p.id, p.category_id, p.name, p.slug, p.description, p.is_active, p.created_at, p.updated_at,
-			pv.id, pv.product_id, pv.sku, pv.barcode, pv.price_cents, pv.cost_cents, pv.stock, pv.min_stock, pv.attributes, pv.is_active, pv.created_at, pv.updated_at,
+			pv.id, pv.product_id, pv.sku, pv.barcode, pv.price_cents, pv.list_price_cents, pv.cost_cents, pv.stock, pv.min_stock, pv.attributes, pv.is_active, pv.created_at, pv.updated_at,
 			img.url
 		FROM product_variants pv
 		JOIN products p ON p.id = pv.product_id
@@ -864,7 +869,7 @@ func (r *CatalogAdminRepository) FindVariantByCode(ctx context.Context, code str
 		&res.Product.ID, &res.Product.CategoryID, &res.Product.Name, &res.Product.Slug,
 		&res.Product.Description, &res.Product.IsActive, &res.Product.CreatedAt, &res.Product.UpdatedAt,
 		&res.Variant.ID, &res.Variant.ProductID, &res.Variant.SKU, &res.Variant.Barcode,
-		&res.Variant.PriceCents, &res.Variant.CostCents, &res.Variant.Stock, &res.Variant.MinStock, &res.Variant.Attributes,
+		&res.Variant.PriceCents, &res.Variant.ListPriceCents, &res.Variant.CostCents, &res.Variant.Stock, &res.Variant.MinStock, &res.Variant.Attributes,
 		&res.Variant.IsActive, &res.Variant.CreatedAt, &res.Variant.UpdatedAt,
 		&primaryImg,
 	)

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { AdminCatalogTab } from "@/components/AdminCatalogTab";
+import { AdminCurrentAccountsTab } from "@/components/AdminCurrentAccountsTab";
 import { AdminReviewsTab } from "@/components/AdminReviewsTab";
 import { storeConfig } from "@/config/store.config";
 import {
@@ -12,6 +13,7 @@ import {
   adminGetMe,
   adminListOrders,
   adminLogout,
+  adminUpdateBootstrapConfig,
   adminUpdateFairMode,
   adminUpdateOrderStatus,
   adminUpdateStoreBranding,
@@ -27,6 +29,7 @@ import {
   type Order,
   type OrderStatus,
   type ReviewInviteLinkResponse,
+  type StoreBootstrap,
   type StoreBranding,
   type StoreSettings,
 } from "@/types/store";
@@ -35,6 +38,7 @@ const STATUS_LABELS: Record<OrderStatus, string> = {
   pending_transfer: "Esperando transferencia",
   receipt_uploaded: "Comprobante en revisión",
   fair_pending_review: "Pendiente revisión (Feria)",
+  on_account: "En cuenta corriente",
   paid: "Pago confirmado",
   preparing: "En preparación",
   ready_for_pickup: "Listo para retirar",
@@ -46,6 +50,7 @@ const FILTER_OPTIONS: { value: string; label: string }[] = [
   { value: "all", label: "Todos" },
   { value: "receipt_uploaded", label: "Por revisar" },
   { value: "fair_pending_review", label: "Modo Feria" },
+  { value: "on_account", label: "Cuenta corriente" },
   { value: "pending_transfer", label: "Sin comprobante" },
   { value: "paid", label: "Pagados" },
   { value: "preparing", label: "En preparación" },
@@ -80,6 +85,7 @@ function buildCustomerWhatsAppUrl(order: Order, storeName: string): string | nul
     pending_transfer: `¡Hola ${firstName}! Recibimos tu pedido ${order.order_number} en ${storeName}. Cuando realices la transferencia por ${totalFormatted}, recordá adjuntarnos el comprobante.`,
     receipt_uploaded: `¡Hola ${firstName}! Recibimos tu comprobante del pedido ${order.order_number} en ${storeName}. Lo estamos verificando y te avisamos ni bien quede confirmado.`,
     fair_pending_review: `¡Hola ${firstName}! Recibimos tu pedido ${order.order_number} en ${storeName} durante la feria. Ya confirmamos disponibilidad y te pasamos los datos para coordinar el pago/retiro.`,
+    on_account: `¡Hola ${firstName}! Te escribimos de ${storeName} por tu pedido ${order.order_number} en cuenta corriente (${totalFormatted}).`,
     paid: `¡Hola ${firstName}! Confirmamos el pago de tu pedido ${order.order_number} en ${storeName}. ¡Ya lo estamos preparando!`,
     preparing: `¡Hola ${firstName}! Tu pedido ${order.order_number} en ${storeName} ya está en preparación.`,
     ready_for_pickup: `¡Hola ${firstName}! Tu pedido ${order.order_number} en ${storeName} ya está listo para retirar.`,
@@ -95,8 +101,10 @@ export default function AdminDashboardPage() {
   const [user, setUser] = useState<AdminUser | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [activeTab, setActiveTab] = useState<
-    "orders" | "catalog" | "reviews" | "settings"
+    "orders" | "catalog" | "current_accounts" | "reviews" | "settings"
   >("orders");
+  const [bootstrap, setBootstrap] = useState<StoreBootstrap | null>(null);
+  const [savingModules, setSavingModules] = useState(false);
 
   const [orders, setOrders] = useState<Order[]>([]);
   const [statusFilter, setStatusFilter] = useState("all");
@@ -179,8 +187,11 @@ export default function AdminDashboardPage() {
         });
         setFairModeActive(Boolean(currentSettings.fair_mode_active));
         setFairModeMessage(currentSettings.fair_mode_message ?? "");
-        if (currentBootstrap?.branding) {
-          setBranding(currentBootstrap.branding);
+        if (currentBootstrap) {
+          setBootstrap(currentBootstrap);
+          if (currentBootstrap.branding) {
+            setBranding(currentBootstrap.branding);
+          }
         }
       } catch {
         if (active) {
@@ -312,6 +323,28 @@ export default function AdminDashboardPage() {
     }
   }
 
+  async function handleToggleCurrentAccountsModule(enabled: boolean) {
+    if (!bootstrap) return;
+    setSavingModules(true);
+    try {
+      const updated = await adminUpdateBootstrapConfig({
+        modules: {
+          ...bootstrap.modules,
+          current_accounts: enabled,
+        },
+        catalog_schema: bootstrap.catalog_schema,
+        notification_channel: bootstrap.notification_channel,
+        timezone: bootstrap.timezone,
+      });
+      setBootstrap(updated);
+      if (!enabled && activeTab === "current_accounts") {
+        setActiveTab("orders");
+      }
+    } finally {
+      setSavingModules(false);
+    }
+  }
+
   async function handleLogout() {
     await adminLogout();
     router.replace("/admin/login");
@@ -385,6 +418,19 @@ export default function AdminDashboardPage() {
           >
             Catálogo
           </button>
+          {bootstrap?.modules?.current_accounts && (
+            <button
+              type="button"
+              onClick={() => setActiveTab("current_accounts")}
+              className={`shrink-0 rounded-theme px-4 py-2 text-xs font-semibold sm:text-sm ${
+                activeTab === "current_accounts"
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-surface text-foreground border border-border hover:bg-subtle"
+              }`}
+            >
+              Cuentas Corrientes
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab("reviews")}
@@ -602,7 +648,8 @@ export default function AdminDashboardPage() {
                         )}
                         {order.status !== "cancelled" &&
                           order.status !== "shipped" &&
-                          order.status !== "ready_for_pickup" && (
+                          order.status !== "ready_for_pickup" &&
+                          order.status !== "on_account" && (
                             <button
                               type="button"
                               disabled={updatingOrderId === order.id}
@@ -737,10 +784,37 @@ export default function AdminDashboardPage() {
 
         {activeTab === "catalog" && <AdminCatalogTab />}
 
+        {activeTab === "current_accounts" && (
+          <AdminCurrentAccountsTab userRole={user.role} />
+        )}
+
         {activeTab === "reviews" && <AdminReviewsTab userRole={user.role} />}
 
         {activeTab === "settings" && (
           <div className="mt-6 space-y-6">
+            {user.role === "admin" && bootstrap && (
+              <section className="max-w-2xl rounded-theme border border-border bg-surface p-6">
+                <h2 className="text-2xl font-bold">Módulos internos</h2>
+                <p className="mt-1 text-xs text-muted">
+                  Activá capacidades opcionales del backoffice (nunca visibles para compradores en la tienda web).
+                </p>
+                <label className="mt-4 flex items-center gap-3 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    disabled={savingModules}
+                    checked={Boolean(bootstrap.modules.current_accounts)}
+                    onChange={(e) =>
+                      void handleToggleCurrentAccountsModule(e.target.checked)
+                    }
+                    className="h-4 w-4 rounded border-border"
+                  />
+                  <span>
+                    Habilitar módulo de Cuentas Corrientes (ventas fiadas, cuotas y recordatorios)
+                  </span>
+                </label>
+              </section>
+            )}
+
             <section className="max-w-2xl rounded-theme border border-border bg-surface p-6">
               <h2 className="text-2xl font-bold">Modo Feria</h2>
               <p className="mt-1 text-xs text-muted">
