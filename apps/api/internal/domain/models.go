@@ -12,6 +12,7 @@ const (
 	OrderStatusPendingTransfer   OrderStatus = "pending_transfer"
 	OrderStatusReceiptUploaded   OrderStatus = "receipt_uploaded"
 	OrderStatusFairPendingReview OrderStatus = "fair_pending_review"
+	OrderStatusOnAccount         OrderStatus = "on_account"
 	OrderStatusPaid              OrderStatus = "paid"
 	OrderStatusPreparing         OrderStatus = "preparing"
 	OrderStatusShipped           OrderStatus = "shipped"
@@ -39,11 +40,12 @@ const (
 
 // PaymentMethod constants.
 const (
-	PaymentBankTransfer = "bank_transfer"
-	PaymentCash         = "cash"
-	PaymentTransfer     = "transfer"
-	PaymentMP           = "mp"
-	PaymentCard         = "card"
+	PaymentBankTransfer   = "bank_transfer"
+	PaymentCash           = "cash"
+	PaymentTransfer       = "transfer"
+	PaymentMP             = "mp"
+	PaymentCard           = "card"
+	PaymentCurrentAccount = "current_account"
 )
 
 // DeliveryType defines how the customer receives the order.
@@ -127,6 +129,7 @@ type StoreModules struct {
 	QRLabels          bool `json:"qr_labels"`
 	PushNotifications bool `json:"push_notifications"`
 	Reviews           bool `json:"reviews"`
+	CurrentAccounts   bool `json:"current_accounts"`
 }
 
 // CatalogAttributeSchema defines a suggested dynamic attribute for a store's business type.
@@ -183,10 +186,11 @@ type Product struct {
 type ProductVariant struct {
 	ID         string          `json:"id"`
 	ProductID  string          `json:"product_id"`
-	SKU        string          `json:"sku"`
-	Barcode    *string         `json:"barcode,omitempty"`
-	PriceCents int64           `json:"price_cents"`
-	CostCents  *int64          `json:"cost_cents,omitempty"`
+	SKU            string          `json:"sku"`
+	Barcode        *string         `json:"barcode,omitempty"`
+	PriceCents     int64           `json:"price_cents"`
+	ListPriceCents *int64          `json:"list_price_cents,omitempty"`
+	CostCents      *int64          `json:"cost_cents,omitempty"`
 	Stock      int             `json:"stock"`
 	MinStock   int             `json:"min_stock"`
 	Attributes json.RawMessage `json:"attributes"`
@@ -222,6 +226,8 @@ type Order struct {
 	CustomerNotes      string       `json:"customer_notes,omitempty"`
 	PaymentMethod      string       `json:"payment_method"`
 	Status             OrderStatus  `json:"status"`
+	SubtotalCents      int64        `json:"subtotal_cents"`
+	DiscountCents      int64        `json:"discount_cents"`
 	TotalCents         int64        `json:"total_cents"`
 	StockConflict      bool         `json:"stock_conflict"`
 	StockDeducted      bool         `json:"stock_deducted"`
@@ -252,11 +258,13 @@ type OrderItem struct {
 	OrderID                   string          `json:"order_id"`
 	VariantID                 *string         `json:"variant_id,omitempty"`
 	ProductNameSnapshot       string          `json:"product_name_snapshot"`
-	VariantAttributesSnapshot json.RawMessage `json:"variant_attributes_snapshot"`
-	UnitPriceCentsSnapshot    int64           `json:"unit_price_cents_snapshot"`
-	UnitCostCentsSnapshot     *int64          `json:"unit_cost_cents_snapshot,omitempty"`
-	Quantity                  int             `json:"quantity"`
-	SubtotalCents             int64           `json:"subtotal_cents"`
+	VariantAttributesSnapshot      json.RawMessage `json:"variant_attributes_snapshot"`
+	OriginalUnitPriceCentsSnapshot *int64          `json:"original_unit_price_cents_snapshot,omitempty"`
+	UnitPriceCentsSnapshot         int64           `json:"unit_price_cents_snapshot"`
+	UnitCostCentsSnapshot          *int64          `json:"unit_cost_cents_snapshot,omitempty"`
+	DiscountReason                 string          `json:"discount_reason,omitempty"`
+	Quantity                       int             `json:"quantity"`
+	SubtotalCents                  int64           `json:"subtotal_cents"`
 }
 
 // Review represents a verified store-level (ProductID == nil) or product-level review.
@@ -300,4 +308,130 @@ type ReviewInviteContext struct {
 	StoreReviewSubmitted bool               `json:"store_review_submitted"`
 	ExpiresAt            time.Time          `json:"expires_at"`
 	Items                []ReviewInviteItem `json:"items"`
+}
+
+// Current account pricing tiers, entry statuses, and installment statuses.
+const (
+	PricingTierList   = "list"
+	PricingTierCash   = "cash"
+	PricingTierCustom = "custom"
+
+	CurrentAccountEntryOpen      = "open"
+	CurrentAccountEntryPaid      = "paid"
+	CurrentAccountEntryCancelled = "cancelled"
+
+	InstallmentStatusPending   = "pending"
+	InstallmentStatusPartial   = "partial"
+	InstallmentStatusPaid      = "paid"
+	InstallmentStatusCancelled = "cancelled"
+)
+
+// CurrentAccount represents an internal trusted customer profile with credit tracking.
+type CurrentAccount struct {
+	ID                       string    `json:"id"`
+	CustomerID               *string   `json:"customer_id,omitempty"`
+	FullName                 string    `json:"full_name"`
+	Phone                    string    `json:"phone"`
+	DNI                      string    `json:"dni,omitempty"`
+	Notes                    string    `json:"notes,omitempty"`
+	IsActive                 bool      `json:"is_active"`
+	BalanceCents             int64     `json:"balance_cents"`
+	OpenEntriesCount         int       `json:"open_entries_count"`
+	OverdueInstallmentsCount int       `json:"overdue_installments_count"`
+	NextDueDate              *string   `json:"next_due_date,omitempty"`
+	CreatedAt                time.Time `json:"created_at"`
+	UpdatedAt                time.Time `json:"updated_at"`
+}
+
+// CurrentAccountInstallment represents a scheduled due date for a current account sale.
+type CurrentAccountInstallment struct {
+	ID                string     `json:"id"`
+	EntryID           string     `json:"entry_id"`
+	InstallmentNumber int        `json:"installment_number"`
+	AmountCents       int64      `json:"amount_cents"`
+	PaidCents         int64      `json:"paid_cents"`
+	RemainingCents    int64      `json:"remaining_cents"`
+	DueDate           string     `json:"due_date"` // YYYY-MM-DD in store timezone
+	Status            string     `json:"status"`
+	IsOverdue         bool       `json:"is_overdue"`
+	PaidAt            *time.Time `json:"paid_at,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+}
+
+// CurrentAccountPayment represents an immutable payment record against a current account entry.
+type CurrentAccountPayment struct {
+	ID            string    `json:"id"`
+	AccountID     string    `json:"account_id"`
+	EntryID       string    `json:"entry_id"`
+	InstallmentID *string   `json:"installment_id,omitempty"`
+	AmountCents   int64     `json:"amount_cents"`
+	PaymentMethod string    `json:"payment_method"`
+	ReceiptURL    string    `json:"receipt_url,omitempty"`
+	Notes         string    `json:"notes,omitempty"`
+	RecordedBy    *string   `json:"recorded_by,omitempty"`
+	PaidAt        time.Time `json:"paid_at"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+// CurrentAccountEntry represents a single order opened on a current account with its installment plan.
+type CurrentAccountEntry struct {
+	ID                string                      `json:"id"`
+	AccountID         string                      `json:"account_id"`
+	OrderID           string                      `json:"order_id"`
+	OrderNumber       string                      `json:"order_number"`
+	PricingTier       string                      `json:"pricing_tier"`
+	TotalCents        int64                       `json:"total_cents"`
+	PaidCents         int64                       `json:"paid_cents"`
+	RemainingCents    int64                       `json:"remaining_cents"`
+	InstallmentsCount int                         `json:"installments_count"`
+	Status            string                      `json:"status"`
+	Notes             string                      `json:"notes,omitempty"`
+	CreatedBy         *string                     `json:"created_by,omitempty"`
+	Items             []OrderItem                 `json:"items,omitempty"`
+	Installments      []CurrentAccountInstallment `json:"installments,omitempty"`
+	Payments          []CurrentAccountPayment     `json:"payments,omitempty"`
+	CreatedAt         time.Time                   `json:"created_at"`
+	UpdatedAt         time.Time                   `json:"updated_at"`
+}
+
+// CurrentAccountDetail bundles a customer's current account, its sales entries, and payment history.
+type CurrentAccountDetail struct {
+	Account  CurrentAccount          `json:"account"`
+	Entries  []CurrentAccountEntry   `json:"entries"`
+	Payments []CurrentAccountPayment `json:"payments"`
+}
+
+// CurrentAccountReminderItem describes an upcoming, due-today, or overdue installment.
+type CurrentAccountReminderItem struct {
+	AccountID         string `json:"account_id"`
+	AccountName       string `json:"account_name"`
+	AccountPhone      string `json:"account_phone"`
+	EntryID           string `json:"entry_id"`
+	OrderNumber       string `json:"order_number"`
+	InstallmentID     string `json:"installment_id"`
+	InstallmentNumber int    `json:"installment_number"`
+	InstallmentsCount int    `json:"installments_count"`
+	AmountCents       int64  `json:"amount_cents"`
+	PaidCents         int64  `json:"paid_cents"`
+	RemainingCents    int64  `json:"remaining_cents"`
+	DueDate           string `json:"due_date"`
+	DaysDelta         int    `json:"days_delta"` // < 0 overdue, 0 today, > 0 upcoming
+	Bucket            string `json:"bucket"`     // "overdue" | "due_today" | "upcoming"
+	WhatsAppURL       string `json:"whatsapp_url,omitempty"`
+}
+
+// CurrentAccountReminderSummary aggregates upcoming and overdue installments for dashboards and push alerts.
+type CurrentAccountReminderSummary struct {
+	ReferenceDate     string                       `json:"reference_date"`
+	Timezone          string                       `json:"timezone"`
+	OverdueCount      int                          `json:"overdue_count"`
+	OverdueCents      int64                        `json:"overdue_cents"`
+	DueTodayCount     int                          `json:"due_today_count"`
+	DueTodayCents     int64                        `json:"due_today_cents"`
+	DueTomorrowCount  int                          `json:"due_tomorrow_count"`
+	DueTomorrowCents  int64                        `json:"due_tomorrow_cents"`
+	UpcomingCount     int                          `json:"upcoming_count"`
+	UpcomingCents     int64                        `json:"upcoming_cents"`
+	Items             []CurrentAccountReminderItem `json:"items"`
 }
