@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { storeConfig } from "@/config/store.config";
 import { centsToPesosInput, parsePesosToCents } from "@/lib/pricing";
@@ -10,6 +11,7 @@ import {
   adminCreateCurrentAccountSale,
   adminGetCurrentAccountDetail,
   adminGetCurrentAccountReminders,
+  adminListCategories,
   adminListCurrentAccounts,
   adminListProducts,
   adminRecordCurrentAccountPayment,
@@ -18,6 +20,7 @@ import {
 } from "@/services/api";
 import {
   formatPriceCents,
+  type Category,
   type CurrentAccount,
   type CurrentAccountDetail,
   type CurrentAccountPaymentMethod,
@@ -35,16 +38,133 @@ const PAYMENT_METHOD_LABELS: Record<CurrentAccountPaymentMethod, string> = {
 };
 
 const QUICK_DISCOUNT_REASONS = [
-  "Falla de tela",
-  "Vencimiento próximo",
-  "Liquidación",
+  "Defecto de material",
+  "Detalle estético",
+  "Próximo a vencer",
+  "Liquidación de stock",
+  "Descuento comercial",
   "Cliente frecuente",
 ];
+
+function DiscountReasonCombobox({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+
+  const filteredReasons = useMemo(() => {
+    const q = normalizeSearchText(value);
+    if (!q) return QUICK_DISCOUNT_REASONS;
+    const matches = QUICK_DISCOUNT_REASONS.filter((r) =>
+      normalizeSearchText(r).includes(q),
+    );
+    return matches.length > 0 ? matches : QUICK_DISCOUNT_REASONS;
+  }, [value]);
+
+  return (
+    <div className="relative mt-0.5">
+      <div className="relative flex items-center">
+        <input
+          type="text"
+          role="combobox"
+          aria-expanded={open}
+          aria-autocomplete="list"
+          value={value}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              setOpen(false);
+            }
+          }}
+          onChange={(e) => {
+            onChange(e.target.value);
+            setOpen(true);
+          }}
+          placeholder="Seleccionar o escribir motivo..."
+          className="w-full rounded-md border border-border bg-surface py-1.5 pr-12 pl-2.5 text-xs text-foreground placeholder:text-muted focus-visible:outline-2 focus-visible:outline-primary"
+        />
+        <div className="absolute right-1.5 flex items-center gap-0.5">
+          {value && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Limpiar motivo"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onChange("")}
+              className="rounded px-1 py-0.5 text-[11px] text-muted hover:bg-subtle hover:text-foreground"
+            >
+              ✕
+            </button>
+          )}
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Mostrar motivos sugeridos"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setOpen((prev) => !prev)}
+            className="rounded p-1 text-muted hover:bg-subtle hover:text-foreground"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 20 20"
+              className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="m6 8 4 4 4-4" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      {open && (
+        <ul
+          role="listbox"
+          className="absolute z-30 mt-1 max-h-48 w-full overflow-y-auto rounded-md border border-border bg-surface py-1 shadow-lg"
+        >
+          {filteredReasons.map((reason) => {
+            const isSelected = value === reason;
+            return (
+              <li key={reason} role="option" aria-selected={isSelected}>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    onChange(reason);
+                    setOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors ${
+                    isSelected
+                      ? "bg-primary/10 font-semibold text-foreground"
+                      : "text-foreground hover:bg-subtle"
+                  }`}
+                >
+                  <span>{reason}</span>
+                  {isSelected && (
+                    <span className="text-[11px] text-primary">✓</span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 interface DraftSaleLine {
   variantId: string;
   productName: string;
   variantLabel: string;
+  imageUrl: string | null;
   quantity: number;
   cashPriceCents: number;
   listPriceCents: number | null;
@@ -55,6 +175,34 @@ interface DraftSaleLine {
 
 function getVariantLabel(v: ProductVariant): string {
   return Object.values(v.attributes).join(" · ") || v.sku;
+}
+
+function normalizeSearchText(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function getProductThumbnailUrl(
+  product: Product,
+  variantId: string,
+): string | null {
+  const images = (product.images ?? []).filter((img) =>
+    Boolean(img.url?.trim()),
+  );
+  if (images.length === 0) return null;
+  const sorted = [...images].sort((a, b) => {
+    const varDiff =
+      Number(b.variant_id === variantId) - Number(a.variant_id === variantId);
+    if (varDiff !== 0) return varDiff;
+    const primaryDiff =
+      Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary));
+    if (primaryDiff !== 0) return primaryDiff;
+    return a.sort_order - b.sort_order;
+  });
+  return sorted[0]?.url ?? null;
 }
 
 export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
@@ -87,7 +235,13 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
 
   // Catalog for opening sales
   const [products, setProducts] = useState<Product[]>([]);
-  const [selectedVariantId, setSelectedVariantId] = useState("");
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [productSearch, setProductSearch] = useState("");
+  const [productCategoryFilter, setProductCategoryFilter] = useState("");
+  const [visibleCatalogLimit, setVisibleCatalogLimit] = useState(12);
+  const [failedImageUrls, setFailedImageUrls] = useState<
+    Record<string, boolean>
+  >({});
   const [pricingTier, setPricingTier] =
     useState<CurrentAccountPricingTier>("list");
   const [draftLines, setDraftLines] = useState<DraftSaleLine[]>([]);
@@ -235,22 +389,75 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
         })
         .catch(() => {});
     }
+    if (categories.length === 0) {
+      void adminListCategories()
+        .then((items) => {
+          if (active) setCategories(items);
+        })
+        .catch(() => {});
+    }
     return () => {
       active = false;
     };
-  }, [selectedAccountId, products.length]);
+  }, [selectedAccountId, products.length, categories.length]);
 
   const variantOptions = useMemo(() => {
-    const list: { product: Product; variant: ProductVariant }[] = [];
+    const list: {
+      product: Product;
+      variant: ProductVariant;
+      imageUrl: string | null;
+      searchIndex: string;
+    }[] = [];
     for (const p of products) {
       if (!p.is_active) continue;
       for (const v of p.variants ?? []) {
         if (!v.is_active || v.stock <= 0) continue;
-        list.push({ product: p, variant: v });
+        const label = getVariantLabel(v);
+        list.push({
+          product: p,
+          variant: v,
+          imageUrl: getProductThumbnailUrl(p, v.id),
+          searchIndex: normalizeSearchText(
+            `${p.name} ${p.description} ${v.sku} ${label}`,
+          ),
+        });
       }
     }
     return list;
   }, [products]);
+
+  const activeCategories = useMemo(() => {
+    const usedIds = new Set(
+      variantOptions
+        .map((item) => item.product.category_id)
+        .filter((id): id is string => Boolean(id)),
+    );
+    return categories.filter((c) => c.is_active && usedIds.has(c.id));
+  }, [categories, variantOptions]);
+
+  const filteredVariantOptions = useMemo(() => {
+    const tokens = normalizeSearchText(productSearch)
+      .split(/\s+/)
+      .filter(Boolean);
+    return variantOptions.filter(({ product, searchIndex }) => {
+      if (
+        productCategoryFilter &&
+        product.category_id !== productCategoryFilter
+      ) {
+        return false;
+      }
+      if (tokens.length === 0) return true;
+      return tokens.every((tok) => searchIndex.includes(tok));
+    });
+  }, [variantOptions, productSearch, productCategoryFilter]);
+
+  const draftQtyByVariant = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const line of draftLines) {
+      map.set(line.variantId, line.quantity);
+    }
+    return map;
+  }, [draftLines]);
 
   async function handleCreateAccount(e: FormEvent) {
     e.preventDefault();
@@ -281,9 +488,8 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
     }
   }
 
-  function handleAddVariantToSale() {
-    if (!selectedVariantId) return;
-    const match = variantOptions.find((x) => x.variant.id === selectedVariantId);
+  function handleAddVariantToSale(variantId: string) {
+    const match = variantOptions.find((x) => x.variant.id === variantId);
     if (!match) return;
 
     const existing = draftLines.find((l) => l.variantId === match.variant.id);
@@ -291,7 +497,7 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
       setDraftLines((prev) =>
         prev.map((l) =>
           l.variantId === match.variant.id
-            ? { ...l, quantity: l.quantity + 1 }
+            ? { ...l, quantity: Math.min(match.variant.stock, l.quantity + 1) }
             : l,
         ),
       );
@@ -311,6 +517,7 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
         variantId: match.variant.id,
         productName: match.product.name,
         variantLabel: getVariantLabel(match.variant),
+        imageUrl: match.imageUrl,
         quantity: 1,
         cashPriceCents: match.variant.price_cents,
         listPriceCents: match.variant.list_price_cents ?? null,
@@ -569,32 +776,211 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
                 </div>
               </div>
 
-              <div className="flex flex-wrap gap-2">
-                <select
-                  value={selectedVariantId}
-                  onChange={(e) => setSelectedVariantId(e.target.value)}
-                  className="min-w-60 flex-1 rounded-md border border-border bg-background px-3 py-2 text-sm"
-                >
-                  <option value="">Seleccionar producto / variante...</option>
-                  {variantOptions.map(({ product, variant }) => (
-                    <option key={variant.id} value={variant.id}>
-                      {product.name} — {getVariantLabel(variant)} (Stock:{" "}
-                      {variant.stock} | Contado:{" "}
-                      {formatPriceCents(variant.price_cents)}
-                      {variant.list_price_cents
-                        ? ` | Lista: ${formatPriceCents(variant.list_price_cents)}`
-                        : ""}
-                      )
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={handleAddVariantToSale}
-                  className="rounded-md border border-border bg-background px-4 py-2 text-xs font-semibold hover:bg-subtle"
-                >
-                  + Agregar ítem
-                </button>
+              {/* Mobile-first visual product picker */}
+              <div className="space-y-3">
+                <div className="relative">
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 24 24"
+                    className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <circle cx="11" cy="11" r="8" />
+                    <path d="m21 21-4.3-4.3" />
+                  </svg>
+                  <input
+                    type="search"
+                    value={productSearch}
+                    onChange={(e) => {
+                      setProductSearch(e.target.value);
+                      setVisibleCatalogLimit(12);
+                    }}
+                    placeholder="Buscar producto por nombre, descripción, SKU o variante..."
+                    className="w-full rounded-md border border-border bg-background py-2.5 pr-9 pl-9 text-sm text-foreground placeholder:text-muted focus-visible:outline-2 focus-visible:outline-primary"
+                  />
+                  {productSearch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProductSearch("");
+                        setVisibleCatalogLimit(12);
+                      }}
+                      aria-label="Limpiar búsqueda"
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded px-1.5 py-0.5 text-xs text-muted hover:bg-subtle hover:text-foreground"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
+                {activeCategories.length > 0 && (
+                  <div className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProductCategoryFilter("");
+                        setVisibleCatalogLimit(12);
+                      }}
+                      className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                        productCategoryFilter === ""
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : "border-border bg-background text-foreground hover:bg-subtle"
+                      }`}
+                    >
+                      Todas ({variantOptions.length})
+                    </button>
+                    {activeCategories.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          setProductCategoryFilter(cat.id);
+                          setVisibleCatalogLimit(12);
+                        }}
+                        className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                          productCategoryFilter === cat.id
+                            ? "border-primary bg-primary text-primary-foreground"
+                            : "border-border bg-background text-foreground hover:bg-subtle"
+                        }`}
+                      >
+                        {cat.name}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {filteredVariantOptions.length === 0 ? (
+                  <div className="rounded-md border border-dashed border-border bg-background p-6 text-center text-xs text-muted">
+                    No encontramos productos con stock para esa búsqueda.
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid max-h-96 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                      {filteredVariantOptions
+                        .slice(0, visibleCatalogLimit)
+                        .map(({ product, variant, imageUrl }) => {
+                          const qtyInDraft =
+                            draftQtyByVariant.get(variant.id) ?? 0;
+                          const usesList =
+                            pricingTier === "list" &&
+                            variant.list_price_cents != null &&
+                            variant.list_price_cents > 0;
+                          const primaryPrice = usesList
+                            ? variant.list_price_cents!
+                            : variant.price_cents;
+
+                          return (
+                            <div
+                              key={variant.id}
+                              className={`flex gap-3 rounded-theme border p-2.5 transition-colors ${
+                                qtyInDraft > 0
+                                  ? "border-primary/60 bg-subtle/40"
+                                  : "border-border bg-background hover:border-secondary/60"
+                              }`}
+                            >
+                              <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-md border border-border bg-subtle">
+                                {imageUrl && !failedImageUrls[imageUrl] ? (
+                                  <Image
+                                    src={resolveAssetUrl(imageUrl)}
+                                    alt={product.name}
+                                    fill
+                                    unoptimized
+                                    onError={() =>
+                                      setFailedImageUrls((prev) => ({
+                                        ...prev,
+                                        [imageUrl]: true,
+                                      }))
+                                    }
+                                    className="object-cover"
+                                  />
+                                ) : (
+                                  <div className="flex h-full w-full items-center justify-center p-1 text-center text-[10px] font-medium uppercase text-muted">
+                                    {variant.sku}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="flex min-w-0 flex-1 flex-col justify-between gap-1">
+                                <div>
+                                  <div className="flex items-start justify-between gap-1.5">
+                                    <p className="truncate text-xs font-semibold text-foreground">
+                                      {product.name}
+                                    </p>
+                                    <span className="shrink-0 rounded bg-subtle px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                                      Stock: {variant.stock}
+                                    </span>
+                                  </div>
+                                  <p className="truncate text-[11px] text-muted">
+                                    {getVariantLabel(variant)} · {variant.sku}
+                                  </p>
+                                  {product.description && (
+                                    <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted/90">
+                                      {product.description}
+                                    </p>
+                                  )}
+                                </div>
+
+                                <div className="mt-1 flex items-end justify-between gap-2">
+                                  <div className="tabular-nums">
+                                    <p className="text-xs font-bold text-foreground">
+                                      {formatPriceCents(primaryPrice)}
+                                      <span className="ml-1 text-[10px] font-normal text-muted">
+                                        {usesList ? "Lista" : "Contado"}
+                                      </span>
+                                    </p>
+                                    {usesList && (
+                                      <p className="text-[10px] text-muted">
+                                        Contado:{" "}
+                                        {formatPriceCents(variant.price_cents)}
+                                      </p>
+                                    )}
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    disabled={qtyInDraft >= variant.stock}
+                                    onClick={() =>
+                                      handleAddVariantToSale(variant.id)
+                                    }
+                                    className={`min-h-8 shrink-0 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:opacity-45 ${
+                                      qtyInDraft > 0
+                                        ? "bg-primary text-primary-foreground hover:bg-primary-hover"
+                                        : "border border-border bg-surface text-foreground hover:bg-subtle"
+                                    }`}
+                                  >
+                                    {qtyInDraft > 0
+                                      ? `En venta (${qtyInDraft}) +1`
+                                      : "+ Agregar"}
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+
+                    {filteredVariantOptions.length > visibleCatalogLimit && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setVisibleCatalogLimit((prev) => prev + 16)
+                        }
+                        className="w-full rounded-md border border-border bg-background py-2 text-xs font-medium text-muted hover:bg-subtle hover:text-foreground"
+                      >
+                        Ver más productos (mostrando{" "}
+                        {Math.min(
+                          visibleCatalogLimit,
+                          filteredVariantOptions.length,
+                        )}{" "}
+                        de {filteredVariantOptions.length})
+                      </button>
+                    )}
+                  </>
+                )}
               </div>
 
               {draftLines.length > 0 && (
@@ -610,18 +996,40 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
                         className="flex flex-col gap-2 rounded-md border border-border bg-background p-3 text-xs"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <strong className="text-foreground">
-                              {line.productName}
-                            </strong>{" "}
-                            <span className="text-muted">
-                              ({line.variantLabel})
-                            </span>
-                            {line.costCents != null && (
-                              <span className="ml-2 text-[11px] text-muted">
-                                Costo: {formatPriceCents(line.costCents)}
-                              </span>
+                          <div className="flex items-center gap-2.5">
+                            {line.imageUrl && !failedImageUrls[line.imageUrl] && (
+                              <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded border border-border bg-subtle">
+                                <Image
+                                  src={resolveAssetUrl(line.imageUrl)}
+                                  alt={line.productName}
+                                  fill
+                                  unoptimized
+                                  onError={() => {
+                                    const brokenUrl = line.imageUrl;
+                                    if (brokenUrl) {
+                                      setFailedImageUrls((prev) => ({
+                                        ...prev,
+                                        [brokenUrl]: true,
+                                      }));
+                                    }
+                                  }}
+                                  className="object-cover"
+                                />
+                              </div>
                             )}
+                            <div>
+                              <strong className="text-foreground">
+                                {line.productName}
+                              </strong>{" "}
+                              <span className="text-muted">
+                                ({line.variantLabel})
+                              </span>
+                              {line.costCents != null && (
+                                <span className="ml-2 text-[11px] text-muted">
+                                  Costo: {formatPriceCents(line.costCents)}
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <button
                             type="button"
@@ -692,30 +1100,26 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
                             />
                           </label>
 
-                          <label className="sm:col-span-5">
+                          <div className="sm:col-span-5">
                             <span className="block text-[11px] text-muted">
                               Motivo precio especial (opcional)
                             </span>
-                            <input
-                              type="text"
-                              list="discount-reasons-list"
+                            <DiscountReasonCombobox
                               value={line.discountReason}
-                              onChange={(e) =>
+                              onChange={(nextReason) =>
                                 setDraftLines((prev) =>
                                   prev.map((x) =>
                                     x.variantId === line.variantId
                                       ? {
                                           ...x,
-                                          discountReason: e.target.value,
+                                          discountReason: nextReason,
                                         }
                                       : x,
                                   ),
                                 )
                               }
-                              placeholder="Ej. Falla de tela, vencimiento..."
-                              className="mt-0.5 w-full rounded border border-border bg-surface px-2 py-1.5"
                             />
-                          </label>
+                          </div>
 
                           <div className="flex items-end justify-end sm:col-span-2">
                             <span className="font-bold tabular-nums text-foreground">
@@ -733,12 +1137,6 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
                       </div>
                     );
                   })}
-
-                  <datalist id="discount-reasons-list">
-                    {QUICK_DISCOUNT_REASONS.map((r) => (
-                      <option key={r} value={r} />
-                    ))}
-                  </datalist>
 
                   <div className="grid gap-3 sm:grid-cols-4">
                     <label className="text-xs">
