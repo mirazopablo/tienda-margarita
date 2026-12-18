@@ -129,23 +129,6 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
     }
   }, [searchQuery, accountFilter]);
 
-  const loadReminders = useCallback(async () => {
-    setLoadingReminders(true);
-    setErrorMsg(null);
-    try {
-      const data = await adminGetCurrentAccountReminders(7);
-      setReminders(data);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof ApiError
-          ? err.message
-          : "No se pudieron cargar los vencimientos.",
-      );
-    } finally {
-      setLoadingReminders(false);
-    }
-  }, []);
-
   const loadDetail = useCallback(async (accountId: string) => {
     setLoadingDetail(true);
     setErrorMsg(null);
@@ -164,25 +147,98 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
   }, []);
 
   useEffect(() => {
-    void loadAccounts();
-  }, [loadAccounts]);
-
-  useEffect(() => {
-    if (subView === "reminders") {
-      void loadReminders();
-    }
-  }, [subView, loadReminders]);
-
-  useEffect(() => {
-    if (selectedAccountId) {
-      void loadDetail(selectedAccountId);
-      if (products.length === 0) {
-        void adminListProducts()
-          .then(setProducts)
-          .catch(() => {});
+    let active = true;
+    async function fetchAccounts() {
+      try {
+        const res = await adminListCurrentAccounts({
+          q: searchQuery,
+          filter: accountFilter,
+        });
+        if (!active) return;
+        setAccounts(res.items);
+        setErrorMsg(null);
+      } catch (err) {
+        if (!active) return;
+        setErrorMsg(
+          err instanceof ApiError
+            ? err.message
+            : "No se pudieron cargar las cuentas corrientes.",
+        );
+      } finally {
+        if (active) {
+          setLoadingAccounts(false);
+        }
       }
     }
-  }, [selectedAccountId, loadDetail, products.length]);
+    void fetchAccounts();
+    return () => {
+      active = false;
+    };
+  }, [searchQuery, accountFilter]);
+
+  useEffect(() => {
+    if (subView !== "reminders") return;
+    let active = true;
+    async function fetchReminders() {
+      try {
+        const data = await adminGetCurrentAccountReminders(7);
+        if (!active) return;
+        setReminders(data);
+        setErrorMsg(null);
+      } catch (err) {
+        if (!active) return;
+        setErrorMsg(
+          err instanceof ApiError
+            ? err.message
+            : "No se pudieron cargar los vencimientos.",
+        );
+      } finally {
+        if (active) {
+          setLoadingReminders(false);
+        }
+      }
+    }
+    void fetchReminders();
+    return () => {
+      active = false;
+    };
+  }, [subView]);
+
+  useEffect(() => {
+    if (!selectedAccountId) return;
+    const accountId = selectedAccountId;
+    let active = true;
+    async function fetchDetail() {
+      try {
+        const data = await adminGetCurrentAccountDetail(accountId);
+        if (!active) return;
+        setDetail(data);
+        setErrorMsg(null);
+      } catch (err) {
+        if (!active) return;
+        setErrorMsg(
+          err instanceof ApiError
+            ? err.message
+            : "No se pudo cargar el detalle de la cuenta.",
+        );
+      } finally {
+        if (active) {
+          setLoadingDetail(false);
+        }
+      }
+    }
+    void fetchDetail();
+    if (products.length === 0) {
+      void adminListProducts()
+        .then((items) => {
+          if (active) setProducts(items);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, [selectedAccountId, products.length]);
 
   const variantOptions = useMemo(() => {
     const list: { product: Product; variant: ProductVariant }[] = [];
