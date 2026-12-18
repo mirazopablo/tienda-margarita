@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -117,6 +118,37 @@ func (n *FCMNotifier) NotifyNewReviews(orderNumber, authorName string, reviews [
 		"event":        "review_created",
 		"order_number": orderNumber,
 		"review_id":    first.ID,
+	})
+}
+
+func (n *FCMNotifier) NotifyCurrentAccountReminders(summary domain.CurrentAccountReminderSummary) {
+	if !n.Enabled() {
+		return
+	}
+	if summary.OverdueCount == 0 && summary.DueTodayCount == 0 && summary.DueTomorrowCount == 0 {
+		return
+	}
+
+	var parts []string
+	if summary.OverdueCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d vencida(s) ($%.2f)", summary.OverdueCount, float64(summary.OverdueCents)/100.0))
+	}
+	if summary.DueTodayCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d hoy ($%.2f)", summary.DueTodayCount, float64(summary.DueTodayCents)/100.0))
+	}
+	if summary.DueTomorrowCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d mañana ($%.2f)", summary.DueTomorrowCount, float64(summary.DueTomorrowCents)/100.0))
+	}
+
+	title := "Cuentas corrientes: vencimientos"
+	body := strings.Join(parts, " • ")
+
+	go n.broadcast(title, body, map[string]string{
+		"event":              "current_account_reminders",
+		"reference_date":     summary.ReferenceDate,
+		"overdue_count":      strconv.Itoa(summary.OverdueCount),
+		"due_today_count":    strconv.Itoa(summary.DueTodayCount),
+		"due_tomorrow_count": strconv.Itoa(summary.DueTomorrowCount),
 	})
 }
 

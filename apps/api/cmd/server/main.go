@@ -57,6 +57,7 @@ func main() {
 	authRepo := repository.NewAuthRepository(pool)
 	pushRepo := repository.NewPushTokenRepository(pool)
 	reviewRepo := repository.NewReviewRepository(pool)
+	currentAccountRepo := repository.NewCurrentAccountRepository(pool)
 
 	tgNotifier := notify.NewTelegramNotifier(cfg.TelegramBotToken, cfg.TelegramChatID)
 	if tgNotifier.Enabled() {
@@ -79,6 +80,8 @@ func main() {
 	catalogAdminHandler := handler.NewCatalogAdminHandler(catalogAdminRepo, store)
 	orderHandler := handler.NewOrderHandler(orderRepo, store, dispatcher)
 	reviewHandler := handler.NewReviewHandler(reviewRepo, dispatcher, cfg.StorefrontURL)
+	currentAccountHandler := handler.NewCurrentAccountHandler(currentAccountRepo, catalogRepo)
+	notify.StartCurrentAccountReminderWorker(ctx, currentAccountRepo.TryClaimDailyReminderRun, dispatcher, 9, 15*time.Minute)
 	adminHandler := handler.NewAdminHandler(
 		orderRepo,
 		authRepo,
@@ -141,6 +144,14 @@ func main() {
 	adminMux.HandleFunc("GET /api/v1/admin/reviews", reviewHandler.ListAdminReviews)
 	adminMux.HandleFunc("PATCH /api/v1/admin/reviews/{id}/reply", reviewHandler.ReplyToReview)
 	adminMux.HandleFunc("PATCH /api/v1/admin/reviews/{id}/visibility", auth.RequireAdminOnly(reviewHandler.UpdateReviewVisibility))
+	adminMux.HandleFunc("GET /api/v1/admin/current-accounts", currentAccountHandler.ListAccounts)
+	adminMux.HandleFunc("POST /api/v1/admin/current-accounts", currentAccountHandler.CreateAccount)
+	adminMux.HandleFunc("GET /api/v1/admin/current-accounts/reminders/upcoming", currentAccountHandler.GetUpcomingReminders)
+	adminMux.HandleFunc("GET /api/v1/admin/current-accounts/{id}", currentAccountHandler.GetAccountDetail)
+	adminMux.HandleFunc("PATCH /api/v1/admin/current-accounts/{id}", currentAccountHandler.UpdateAccount)
+	adminMux.HandleFunc("POST /api/v1/admin/current-accounts/{id}/sales", currentAccountHandler.CreateSale)
+	adminMux.HandleFunc("POST /api/v1/admin/current-accounts/{id}/payments", currentAccountHandler.RecordPayment)
+	adminMux.HandleFunc("POST /api/v1/admin/current-accounts/entries/{entryId}/cancel", auth.RequireAdminOnly(currentAccountHandler.CancelEntry))
 	adminMux.HandleFunc("GET /api/v1/admin/dashboard/today", adminHandler.GetTodayDashboard)
 	adminMux.HandleFunc("PUT /api/v1/admin/store/settings", auth.RequireAdminOnly(adminHandler.UpdateStoreSettings))
 	adminMux.HandleFunc("PUT /api/v1/admin/store/branding", auth.RequireAdminOnly(adminHandler.UpdateStoreBranding))
