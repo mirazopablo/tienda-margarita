@@ -95,7 +95,12 @@ export function ProductCard({
   const outOfStock = activeVariant.stock <= 0;
   const matchingPromo = activePromotions.find((p) => {
     if (p.scope_type === "variant") return p.target_id === activeVariant.id;
-    if (p.scope_type === "product") return p.target_id === product.id;
+    if (p.scope_type === "product") {
+      if (p.target_ids && p.target_ids.length > 0) {
+        return p.target_ids.includes(product.id);
+      }
+      return p.target_id === product.id;
+    }
     if (p.scope_type === "category") return p.target_id === product.category_id;
     return p.scope_type === "store";
   });

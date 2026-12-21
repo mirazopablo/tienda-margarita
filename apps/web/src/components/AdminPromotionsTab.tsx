@@ -54,6 +54,7 @@ export function AdminPromotionsTab({ userRole }: { userRole: string }) {
   const [promoType, setPromoType] = useState<PromoType>("percentage");
   const [scopeType, setScopeType] = useState<PromoScopeType>("store");
   const [targetId, setTargetId] = useState("");
+  const [targetIds, setTargetIds] = useState<string[]>([]);
   const [channelScope, setChannelScope] = useState<PromoChannelScope>("all");
   const [code, setCode] = useState("");
   const [discountPercent, setDiscountPercent] = useState("15");
@@ -62,6 +63,7 @@ export function AdminPromotionsTab({ userRole }: { userRole: string }) {
   const [payQty, setPayQty] = useState("2");
   const [minOrderPesos, setMinOrderPesos] = useState("");
   const [maxUses, setMaxUses] = useState("");
+  const [onePerCustomer, setOnePerCustomer] = useState(false);
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
   const [creating, setCreating] = useState(false);
@@ -114,6 +116,10 @@ export function AdminPromotionsTab({ userRole }: { userRole: string }) {
   async function handleCreate(e: FormEvent) {
     e.preventDefault();
     if (!isAdmin || !name.trim()) return;
+    if (scopeType === "product" && targetIds.length === 0) {
+      setErrorMsg("Seleccioná al menos un producto para el alcance por producto.");
+      return;
+    }
     setCreating(true);
     setErrorMsg(null);
     try {
@@ -122,7 +128,13 @@ export function AdminPromotionsTab({ userRole }: { userRole: string }) {
         description: description.trim(),
         promo_type: promoType,
         scope_type: scopeType,
-        target_id: scopeType === "store" ? null : targetId || null,
+        target_id:
+          scopeType === "store"
+            ? null
+            : scopeType === "product"
+              ? (targetIds[0] ?? null)
+              : targetId || null,
+        target_ids: scopeType === "product" ? targetIds : [],
         channel_scope: channelScope,
         code: code.trim() ? code.trim().toUpperCase() : null,
         discount_percent:
@@ -133,6 +145,7 @@ export function AdminPromotionsTab({ userRole }: { userRole: string }) {
         pay_qty: promoType === "buy_x_get_y" ? Number(payQty) || null : null,
         min_order_cents: parsePesosToCents(minOrderPesos) ?? 0,
         max_uses: maxUses.trim() ? Number(maxUses) || null : null,
+        one_per_customer: onePerCustomer,
         starts_at: startsAt ? new Date(startsAt).toISOString() : null,
         ends_at: endsAt ? new Date(endsAt).toISOString() : null,
         is_active: true,
@@ -140,9 +153,12 @@ export function AdminPromotionsTab({ userRole }: { userRole: string }) {
 
       setName("");
       setDescription("");
+      setTargetId("");
+      setTargetIds([]);
       setCode("");
       setMinOrderPesos("");
       setMaxUses("");
+      setOnePerCustomer(false);
       setStartsAt("");
       setEndsAt("");
       await reloadPromotions();
@@ -168,6 +184,7 @@ export function AdminPromotionsTab({ userRole }: { userRole: string }) {
         promo_type: promo.promo_type,
         scope_type: promo.scope_type,
         target_id: promo.target_id ?? null,
+        target_ids: promo.target_ids ?? [],
         channel_scope: promo.channel_scope,
         code: promo.code ?? null,
         discount_percent: promo.discount_percent ?? null,
@@ -176,6 +193,7 @@ export function AdminPromotionsTab({ userRole }: { userRole: string }) {
         pay_qty: promo.pay_qty ?? null,
         min_order_cents: promo.min_order_cents,
         max_uses: promo.max_uses ?? null,
+        one_per_customer: promo.one_per_customer,
         starts_at: promo.starts_at ?? null,
         ends_at: promo.ends_at ?? null,
         is_active: !promo.is_active,
@@ -354,12 +372,13 @@ export function AdminPromotionsTab({ userRole }: { userRole: string }) {
                 onChange={(e) => {
                   setScopeType(e.target.value as PromoScopeType);
                   setTargetId("");
+                  setTargetIds([]);
                 }}
                 className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
               >
                 <option value="store">Toda la tienda</option>
                 <option value="category">Categoría específica</option>
-                <option value="product">Producto específico</option>
+                <option value="product">Productos específicos</option>
               </select>
             </label>
 
@@ -383,22 +402,35 @@ export function AdminPromotionsTab({ userRole }: { userRole: string }) {
             )}
 
             {scopeType === "product" && (
-              <label className="text-xs">
-                <span className="block text-muted">Producto *</span>
-                <select
-                  required
-                  value={targetId}
-                  onChange={(e) => setTargetId(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-                >
-                  <option value="">Seleccionar...</option>
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div className="text-xs sm:col-span-2">
+                <span className="block text-muted">
+                  Productos alcanzados * ({targetIds.length} seleccionados)
+                </span>
+                <div className="mt-1 max-h-36 overflow-y-auto rounded-md border border-border bg-background p-2 space-y-1">
+                  {products.map((p) => {
+                    const checked = targetIds.includes(p.id);
+                    return (
+                      <label
+                        key={p.id}
+                        className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 hover:bg-subtle"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setTargetIds((prev) =>
+                              checked
+                                ? prev.filter((id) => id !== p.id)
+                                : [...prev, p.id],
+                            )
+                          }
+                        />
+                        <span className="truncate">{p.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             )}
 
             <label className="text-xs">
@@ -461,6 +493,15 @@ export function AdminPromotionsTab({ userRole }: { userRole: string }) {
             </label>
           </div>
 
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-foreground">
+            <input
+              type="checkbox"
+              checked={onePerCustomer}
+              onChange={(e) => setOnePerCustomer(e.target.checked)}
+            />
+            <span>Limitar a 1 uso por cliente (valida por teléfono o email)</span>
+          </label>
+
           <button
             type="submit"
             disabled={creating}
@@ -521,7 +562,21 @@ export function AdminPromotionsTab({ userRole }: { userRole: string }) {
                         Cupón: {promo.code}
                       </span>
                     )}
+                    {promo.one_per_customer && (
+                      <span className="rounded bg-amber-100 px-2 py-0.5 font-semibold text-amber-800">
+                        1 uso / cliente
+                      </span>
+                    )}
                   </div>
+
+                  {promo.target_names && promo.target_names.length > 0 && (
+                    <p className="text-muted">
+                      Aplica a:{" "}
+                      <strong className="text-foreground">
+                        {promo.target_names.join(", ")}
+                      </strong>
+                    </p>
+                  )}
 
                   <p className="text-muted">
                     Usos: <strong>{promo.uses_count}</strong>

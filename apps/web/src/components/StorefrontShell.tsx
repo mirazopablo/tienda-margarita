@@ -15,6 +15,7 @@ import type {
   StoreSettings,
 } from "@/types/store";
 import { CartDialog, type CartItem } from "./CartDialog";
+import { CouponLookupSection } from "./CouponLookupSection";
 import { ImageLightboxDialog } from "./ImageLightboxDialog";
 import { ProductCard } from "./ProductCard";
 import { StoreReviewsSection } from "./StoreReviewsSection";
@@ -299,6 +300,14 @@ export function StorefrontShell({
             </div>
           </div>
         </section>
+
+        {/* Coupon Lookup */}
+        <CouponLookupSection
+          onSelectProduct={(productName) => {
+            setSelectedCategory("all");
+            setSearchQuery(productName);
+          }}
+        />
 
         {/* Catalog */}
         <section id="catalog" className="mx-auto max-w-6xl px-4 py-10 sm:py-14">
