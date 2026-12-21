@@ -120,6 +120,7 @@ func main() {
 	mux.HandleFunc("GET /api/v1/products", catalogHandler.ListProducts)
 	mux.HandleFunc("GET /api/v1/products/{slug}", catalogHandler.GetProductBySlug)
 	mux.HandleFunc("GET /api/v1/promotions/active", promotionHandler.ListActivePublic)
+	mux.HandleFunc("GET /api/v1/promotions/coupon", promotionHandler.LookupCoupon)
 	mux.HandleFunc("POST /api/v1/promotions/preview", promotionHandler.PreviewCart)
 
 	// Public checkout & receipt upload endpoints

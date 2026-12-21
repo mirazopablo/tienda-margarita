@@ -16,6 +16,8 @@ interface ProductCardProps {
   product: Product;
   categoryName: string;
   activePromotions?: Promotion[];
+  highlightedCoupon?: Promotion | null;
+  dimmedByCoupon?: boolean;
   priority?: boolean;
   onAddToCart: (product: Product, variant: ProductVariant) => void;
   onOpenGallery?: (
@@ -63,6 +65,8 @@ export function ProductCard({
   product,
   categoryName,
   activePromotions = [],
+  highlightedCoupon = null,
+  dimmedByCoupon = false,
   priority = false,
   onAddToCart,
   onOpenGallery,
@@ -95,7 +99,12 @@ export function ProductCard({
   const outOfStock = activeVariant.stock <= 0;
   const matchingPromo = activePromotions.find((p) => {
     if (p.scope_type === "variant") return p.target_id === activeVariant.id;
-    if (p.scope_type === "product") return p.target_id === product.id;
+    if (p.scope_type === "product") {
+      if (p.target_ids && p.target_ids.length > 0) {
+        return p.target_ids.includes(product.id);
+      }
+      return p.target_id === product.id;
+    }
     if (p.scope_type === "category") return p.target_id === product.category_id;
     return p.scope_type === "store";
   });
@@ -158,8 +167,45 @@ export function ProductCard({
     onOpenGallery?.(images, safeImageIndex, product.name);
   }
 
+  const couponEstimatedPriceCents = (() => {
+    if (!highlightedCoupon) return null;
+    if (
+      highlightedCoupon.promo_type === "percentage" &&
+      highlightedCoupon.discount_percent
+    ) {
+      const discount = Math.round(
+        (activeVariant.price_cents * highlightedCoupon.discount_percent) / 100,
+      );
+      return Math.max(0, activeVariant.price_cents - discount);
+    }
+    if (
+      highlightedCoupon.promo_type === "fixed_amount" &&
+      highlightedCoupon.discount_cents
+    ) {
+      return Math.max(0, activeVariant.price_cents - highlightedCoupon.discount_cents);
+    }
+    return null;
+  })();
+
   return (
-    <article className="flex flex-col overflow-hidden rounded-theme border border-border bg-surface shadow-xs transition-shadow hover:shadow-md">
+    <article
+      className={`flex flex-col overflow-hidden rounded-theme border bg-surface shadow-xs transition-all hover:shadow-md ${
+        highlightedCoupon
+          ? "border-primary ring-2 ring-primary/35"
+          : "border-border"
+      } ${dimmedByCoupon ? "opacity-65" : ""}`}
+    >
+      {highlightedCoupon && (
+        <div className="flex items-center justify-between gap-2 bg-primary px-3.5 py-1.5 text-[11px] font-semibold text-primary-foreground">
+          <span className="truncate">
+            Aplica cupón{" "}
+            <strong className="font-mono">{highlightedCoupon.code}</strong>
+          </span>
+          <span className="shrink-0 rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold">
+            {formatPromoBadge(highlightedCoupon)}
+          </span>
+        </div>
+      )}
       <div
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
@@ -377,11 +423,25 @@ export function ProductCard({
               )}
             <p className="text-lg font-bold tabular-nums text-foreground">
               {formatPriceCents(
-                activeVariant.price_cents,
+                couponEstimatedPriceCents ?? activeVariant.price_cents,
                 storeConfig.locale,
                 storeConfig.currency,
               )}
             </p>
+            {couponEstimatedPriceCents != null &&
+              couponEstimatedPriceCents < activeVariant.price_cents && (
+                <p className="text-[11px] text-primary font-medium tabular-nums">
+                  Antes:{" "}
+                  <s className="text-muted">
+                    {formatPriceCents(
+                      activeVariant.price_cents,
+                      storeConfig.locale,
+                      storeConfig.currency,
+                    )}
+                  </s>{" "}
+                  con cupón
+                </p>
+              )}
             <p className="text-xs text-muted">
               {outOfStock
                 ? "Sin stock por el momento"

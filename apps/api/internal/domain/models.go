@@ -463,6 +463,8 @@ type Promotion struct {
 	PromoType       string     `json:"promo_type"`
 	ScopeType       string     `json:"scope_type"`
 	TargetID        *string    `json:"target_id,omitempty"`
+	TargetIDs       []string   `json:"target_ids"`
+	TargetNames     []string   `json:"target_names"`
 	ChannelScope    string     `json:"channel_scope"`
 	Code            *string    `json:"code,omitempty"`
 	DiscountPercent *float64   `json:"discount_percent,omitempty"`
@@ -472,6 +474,7 @@ type Promotion struct {
 	MinOrderCents   int64      `json:"min_order_cents"`
 	MaxUses         *int       `json:"max_uses,omitempty"`
 	UsesCount       int        `json:"uses_count"`
+	OnePerCustomer  bool       `json:"one_per_customer"`
 	StartsAt        *time.Time `json:"starts_at,omitempty"`
 	EndsAt          *time.Time `json:"ends_at,omitempty"`
 	IsActive        bool       `json:"is_active"`
@@ -479,11 +482,26 @@ type Promotion struct {
 	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
+// PromotionTargetProduct represents a public product eligible for a promotion or coupon.
+type PromotionTargetProduct struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Slug string `json:"slug"`
+}
+
+// PublicCouponLookupResult represents the public lookup of a coupon code and its eligible products.
+type PublicCouponLookupResult struct {
+	Promotion        Promotion                `json:"promotion"`
+	CouponCode       string                   `json:"coupon_code"`
+	EligibleProducts []PromotionTargetProduct `json:"eligible_products"`
+}
+
 // PromotionPreviewResult holds the server-side evaluated discount for a cart or checkout.
 type PromotionPreviewResult struct {
-	SubtotalCents    int64      `json:"subtotal_cents"`
-	DiscountCents    int64      `json:"discount_cents"`
-	TotalCents       int64      `json:"total_cents"`
-	AppliedPromotion *Promotion `json:"applied_promotion,omitempty"`
-	CouponCode       string     `json:"coupon_code,omitempty"`
+	SubtotalCents    int64                    `json:"subtotal_cents"`
+	DiscountCents    int64                    `json:"discount_cents"`
+	TotalCents       int64                    `json:"total_cents"`
+	AppliedPromotion *Promotion               `json:"applied_promotion,omitempty"`
+	CouponCode       string                   `json:"coupon_code,omitempty"`
+	EligibleProducts []PromotionTargetProduct `json:"eligible_products,omitempty"`
 }

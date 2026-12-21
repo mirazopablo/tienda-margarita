@@ -17,6 +17,7 @@ import type {
   PromoType,
   Promotion,
   PromotionPreviewResult,
+  PublicCouponLookupResult,
   PublicReviewsResponse,
   Review,
   ReviewInviteContext,
@@ -611,6 +612,16 @@ export function getActivePublicPromotions(): Promise<Promotion[]> {
   });
 }
 
+export function lookupPublicCoupon(
+  code: string,
+): Promise<PublicCouponLookupResult> {
+  const params = new URLSearchParams({ code: code.trim() });
+  return apiFetch<PublicCouponLookupResult>(
+    `/api/v1/promotions/coupon?${params.toString()}`,
+    { cache: "no-store" },
+  );
+}
+
 export function previewPromotions(payload: {
   items: { variant_id: string; quantity: number }[];
   coupon_code?: string;
@@ -627,6 +638,7 @@ export interface UpsertPromotionPayload {
   promo_type: PromoType;
   scope_type: PromoScopeType;
   target_id?: string | null;
+  target_ids?: string[];
   channel_scope: PromoChannelScope;
   code?: string | null;
   discount_percent?: number | null;
@@ -635,6 +647,7 @@ export interface UpsertPromotionPayload {
   pay_qty?: number | null;
   min_order_cents: number;
   max_uses?: number | null;
+  one_per_customer?: boolean;
   starts_at?: string | null;
   ends_at?: string | null;
   is_active: boolean;
