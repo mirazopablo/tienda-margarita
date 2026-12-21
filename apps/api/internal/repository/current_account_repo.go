@@ -20,8 +20,11 @@ var (
 	ErrInstallmentNotFound   = errors.New("installment not found or already paid")
 	ErrEntryNotOpen          = errors.New("current account entry is not open")
 	ErrEntryHasPayments      = errors.New("cannot cancel entry with recorded payments")
-	ErrAccountInactive       = errors.New("current account is inactive")
-	ErrInvalidInstallments   = errors.New("invalid installment schedule")
+	ErrAccountInactive          = errors.New("current account is inactive")
+	ErrInvalidInstallments      = errors.New("invalid installment schedule")
+	ErrInvalidDownPayment       = errors.New("down_payment_cents must be non-negative")
+	ErrDownPaymentExceedsTotal  = errors.New("down payment must be less than total; use express POS sale for full payment")
+	ErrInvalidDownPaymentMethod = errors.New("down_payment_method must be cash, transfer, mp, or card")
 )
 
 type CurrentAccountFilter struct {
@@ -55,16 +58,20 @@ type CurrentAccountSaleItemInput struct {
 }
 
 type CreateCurrentAccountSaleInput struct {
-	IdempotencyKey    string                        `json:"idempotency_key"`
-	Channel           string                        `json:"channel"`
-	PricingTier       string                        `json:"pricing_tier"` // list (default) | cash | custom
-	InstallmentsCount int                           `json:"installments_count"`
-	DueInDays         int                           `json:"due_in_days"`
-	FirstDueDate      string                        `json:"first_due_date"` // YYYY-MM-DD optional
-	IntervalDays      int                           `json:"interval_days"`  // default 30 when installments_count > 1
-	CustomDueDates    []string                      `json:"custom_due_dates"`
-	Notes             string                        `json:"notes"`
-	Items             []CurrentAccountSaleItemInput `json:"items"`
+	IdempotencyKey        string                        `json:"idempotency_key"`
+	Channel               string                        `json:"channel"`
+	PricingTier           string                        `json:"pricing_tier"` // list (default) | cash | custom
+	InstallmentsCount     int                           `json:"installments_count"`
+	DueInDays             int                           `json:"due_in_days"`
+	FirstDueDate          string                        `json:"first_due_date"` // YYYY-MM-DD optional
+	IntervalDays          int                           `json:"interval_days"`  // default 30 when installments_count > 1
+	CustomDueDates        []string                      `json:"custom_due_dates"`
+	DownPaymentCents      int64                         `json:"down_payment_cents"`
+	DownPaymentMethod     string                        `json:"down_payment_method"`
+	DownPaymentReceiptURL string                        `json:"down_payment_receipt_url"`
+	DownPaymentNotes      string                        `json:"down_payment_notes"`
+	Notes                 string                        `json:"notes"`
+	Items                 []CurrentAccountSaleItemInput `json:"items"`
 }
 
 type RecordCurrentAccountPaymentInput struct {
@@ -96,6 +103,26 @@ type InstallmentAllocation struct {
 	NewPaidCents int64
 	NewStatus    string
 	BecamePaid   bool
+}
+
+// ValidateDownPayment verifies the optional down payment against totalCents and returns the
+// remaining financed amount to split into installments.
+func ValidateDownPayment(totalCents, downPaymentCents int64, method string) (int64, error) {
+	if downPaymentCents < 0 {
+		return 0, ErrInvalidDownPayment
+	}
+	if downPaymentCents == 0 {
+		return totalCents, nil
+	}
+	if downPaymentCents >= totalCents {
+		return 0, ErrDownPaymentExceedsTotal
+	}
+	switch strings.TrimSpace(method) {
+	case domain.PaymentCash, domain.PaymentTransfer, domain.PaymentMP, domain.PaymentCard:
+	default:
+		return 0, ErrInvalidDownPaymentMethod
+	}
+	return totalCents - downPaymentCents, nil
 }
 
 // BuildInstallmentSchedule splits totalCents into count installments with deterministic rounding
@@ -818,7 +845,13 @@ func (r *CurrentAccountRepository) CreateAccountSale(
 		discountCents = 0
 	}
 
-	schedule, err := BuildInstallmentSchedule(totalCents, installmentsCount, firstDue, input.IntervalDays, customDates)
+	downPaymentMethod := strings.TrimSpace(input.DownPaymentMethod)
+	financedCents, err := ValidateDownPayment(totalCents, input.DownPaymentCents, downPaymentMethod)
+	if err != nil {
+		return domain.CurrentAccountEntry{}, false, err
+	}
+
+	schedule, err := BuildInstallmentSchedule(financedCents, installmentsCount, firstDue, input.IntervalDays, customDates)
 	if err != nil {
 		return domain.CurrentAccountEntry{}, false, err
 	}
@@ -895,10 +928,10 @@ func (r *CurrentAccountRepository) CreateAccountSale(
 		INSERT INTO current_account_entries (
 			account_id, order_id, pricing_tier, total_cents, paid_cents, installments_count, status, notes, created_by
 		)
-		VALUES ($1, $2, $3, $4, 0, $5, $6, $7, $8)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		RETURNING id, account_id, order_id, pricing_tier, total_cents, paid_cents, installments_count, status, notes, created_by, created_at, updated_at
 	`,
-		accountID, orderID, tier, totalCents, installmentsCount, entryStatus, strings.TrimSpace(input.Notes), createdByPtr,
+		accountID, orderID, tier, totalCents, input.DownPaymentCents, installmentsCount, entryStatus, strings.TrimSpace(input.Notes), createdByPtr,
 	).Scan(
 		&entry.ID, &entry.AccountID, &entry.OrderID, &entry.PricingTier,
 		&entry.TotalCents, &entry.PaidCents, &entry.InstallmentsCount,
@@ -911,6 +944,37 @@ func (r *CurrentAccountRepository) CreateAccountSale(
 	entry.RemainingCents = entry.TotalCents - entry.PaidCents
 	entry.Items = preparedItems
 	entry.Payments = []domain.CurrentAccountPayment{}
+
+	if input.DownPaymentCents > 0 {
+		downNotes := strings.TrimSpace(input.DownPaymentNotes)
+		if downNotes == "" {
+			downNotes = "Anticipo inicial"
+		}
+		var downPayment domain.CurrentAccountPayment
+		err = tx.QueryRow(ctx, `
+			INSERT INTO current_account_payments (
+				account_id, entry_id, installment_id, amount_cents, payment_method, receipt_url, notes, recorded_by, paid_at
+			)
+			VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, NOW())
+			RETURNING id, account_id, entry_id, installment_id, amount_cents, payment_method, receipt_url, notes, recorded_by, paid_at, created_at
+		`,
+			accountID,
+			entry.ID,
+			input.DownPaymentCents,
+			downPaymentMethod,
+			strings.TrimSpace(input.DownPaymentReceiptURL),
+			downNotes,
+			createdByPtr,
+		).Scan(
+			&downPayment.ID, &downPayment.AccountID, &downPayment.EntryID, &downPayment.InstallmentID,
+			&downPayment.AmountCents, &downPayment.PaymentMethod, &downPayment.ReceiptURL,
+			&downPayment.Notes, &downPayment.RecordedBy, &downPayment.PaidAt, &downPayment.CreatedAt,
+		)
+		if err != nil {
+			return domain.CurrentAccountEntry{}, false, err
+		}
+		entry.Payments = []domain.CurrentAccountPayment{downPayment}
+	}
 
 	if totalCents == 0 {
 		if _, err := tx.Exec(ctx, `UPDATE orders SET status = 'paid', paid_at = NOW(), updated_at = NOW() WHERE id = $1`, orderID); err != nil {
