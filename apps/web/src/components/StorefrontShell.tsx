@@ -457,7 +457,9 @@ export function StorefrontShell({
                       }
                       activePromotions={activePromotions}
                       highlightedCoupon={
-                        isCouponEligible ? activeCouponLookup.promotion : null
+                        isCouponEligible && activeCouponLookup
+                          ? activeCouponLookup.promotion
+                          : null
                       }
                       dimmedByCoupon={
                         activeCouponLookup != null && !isCouponEligible
