@@ -191,13 +191,41 @@ func (r *OrderRepository) CreateOrder(ctx context.Context, input CreateOrderInpu
 	if evalRes.AppliedPromotion != nil && discountCents > 0 {
 		var maxUses *int
 		var usesCount int
+		var onePerCustomer bool
 		if err := tx.QueryRow(ctx, `
-			SELECT max_uses, uses_count FROM promotions WHERE id = $1 FOR UPDATE
-		`, evalRes.AppliedPromotion.ID).Scan(&maxUses, &usesCount); err != nil {
+			SELECT max_uses, uses_count, one_per_customer
+			FROM promotions
+			WHERE id = $1
+			FOR UPDATE
+		`, evalRes.AppliedPromotion.ID).Scan(&maxUses, &usesCount, &onePerCustomer); err != nil {
 			return domain.Order{}, err
 		}
 		if maxUses != nil && usesCount >= *maxUses {
 			return domain.Order{}, ErrInvalidCoupon
+		}
+		if onePerCustomer {
+			normalizedPhone := normalizePhoneDigits(input.CustomerPhone)
+			normalizedEmail := strings.ToLower(strings.TrimSpace(input.CustomerEmail))
+			if normalizedPhone != "" || normalizedEmail != "" {
+				var alreadyUsed bool
+				if err := tx.QueryRow(ctx, `
+					SELECT EXISTS (
+						SELECT 1
+						FROM orders
+						WHERE promotion_id = $1
+						  AND status <> 'cancelled'
+						  AND (
+						      ($2 <> '' AND regexp_replace(customer_phone, '\D', '', 'g') = $2)
+						      OR ($3 <> '' AND LOWER(TRIM(customer_email)) = $3)
+						  )
+					)
+				`, evalRes.AppliedPromotion.ID, normalizedPhone, normalizedEmail).Scan(&alreadyUsed); err != nil {
+					return domain.Order{}, err
+				}
+				if alreadyUsed {
+					return domain.Order{}, ErrCouponAlreadyUsedByCustomer
+				}
+			}
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE promotions SET uses_count = uses_count + 1, updated_at = NOW() WHERE id = $1
@@ -326,6 +354,16 @@ func upsertClientUser(ctx context.Context, tx pgx.Tx, input CreateOrderInput) (*
 		return nil, err
 	}
 	return &userID, nil
+}
+
+func normalizePhoneDigits(raw string) string {
+	var b strings.Builder
+	for _, r := range raw {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func (r *OrderRepository) AttachReceipt(ctx context.Context, orderNumber, senderName, receiptURL string) (domain.Order, error) {
