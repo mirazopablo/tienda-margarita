@@ -5,12 +5,12 @@ import { ApiError, lookupPublicCoupon } from "@/services/api";
 import {
   formatPriceCents,
   type Promotion,
-  type PromotionTargetProduct,
   type PublicCouponLookupResult,
 } from "@/types/store";
 
 interface CouponLookupSectionProps {
-  onSelectProduct: (productName: string) => void;
+  onCouponLoaded?: (result: PublicCouponLookupResult) => void;
+  onCouponCleared?: () => void;
 }
 
 function formatPromotionBenefit(promo: Promotion): string {
@@ -37,7 +37,8 @@ function formatScopeLabel(promo: Promotion): string {
 }
 
 export function CouponLookupSection({
-  onSelectProduct,
+  onCouponLoaded,
+  onCouponCleared,
 }: CouponLookupSectionProps) {
   const [code, setCode] = useState("");
   const [loading, setLoading] = useState(false);
@@ -50,6 +51,7 @@ export function CouponLookupSection({
     if (!clean) {
       setErrorMsg("Ingresá un código de cupón para consultar.");
       setResult(null);
+      onCouponCleared?.();
       return;
     }
 
@@ -58,8 +60,10 @@ export function CouponLookupSection({
     try {
       const data = await lookupPublicCoupon(clean);
       setResult(data);
+      onCouponLoaded?.(data);
     } catch (err) {
       setResult(null);
+      onCouponCleared?.();
       setErrorMsg(
         err instanceof ApiError
           ? err.message
@@ -70,10 +74,11 @@ export function CouponLookupSection({
     }
   }
 
-  function handleProductClick(product: PromotionTargetProduct) {
-    onSelectProduct(product.name);
-    const catalogEl = document.getElementById("catalog");
-    catalogEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+  function handleClear() {
+    setCode("");
+    setErrorMsg(null);
+    setResult(null);
+    onCouponCleared?.();
   }
 
   return (
@@ -120,6 +125,15 @@ export function CouponLookupSection({
             >
               {loading ? "Consultando..." : "Consultar cupón"}
             </button>
+            {result && (
+              <button
+                type="button"
+                onClick={handleClear}
+                className="shrink-0 rounded-theme border border-border bg-background px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-subtle sm:text-sm"
+              >
+                Limpiar
+              </button>
+            )}
           </form>
         </div>
 
@@ -165,31 +179,11 @@ export function CouponLookupSection({
               </p>
             )}
 
-            <div className="mt-3">
-              <p className="text-xs font-semibold text-foreground">
-                Productos alcanzados ({result.eligible_products.length}):
-              </p>
-              {result.eligible_products.length === 0 ? (
-                <p className="mt-1 text-xs text-muted">
-                  No hay productos activos disponibles para este cupón en este
-                  momento.
-                </p>
-              ) : (
-                <ul className="mt-2 flex flex-wrap gap-2">
-                  {result.eligible_products.map((prod) => (
-                    <li key={prod.id}>
-                      <button
-                        type="button"
-                        onClick={() => handleProductClick(prod)}
-                        className="rounded-full border border-border bg-surface px-3 py-1 text-xs font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
-                      >
-                        {prod.name}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+            <p className="mt-2 text-xs text-muted">
+              {result.eligible_products.length > 0
+                ? `Mirá los ${result.eligible_products.length} productos alcanzados iluminados en el catálogo de abajo.`
+                : "No hay productos activos disponibles para este cupón en este momento."}
+            </p>
           </div>
         )}
       </div>

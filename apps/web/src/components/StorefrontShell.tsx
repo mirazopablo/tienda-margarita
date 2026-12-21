@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useState, useSyncExternalStore, type CSSProperties } from "react";
 import { storeConfig } from "@/config/store.config";
+import { useCouponLookup } from "@/hooks/useCouponLookup";
 import { resolveAssetUrl } from "@/services/api";
 import type {
   Category,
@@ -86,6 +87,15 @@ export function StorefrontShell({
 }: StorefrontShellProps) {
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const {
+    activeCouponLookup,
+    onlyCouponProducts,
+    setOnlyCouponProducts,
+    eligibleCount,
+    applyCouponLookup,
+    clearCoupon,
+    isProductEligible,
+  } = useCouponLookup(products);
   const cartItems = useSyncExternalStore(
     subscribeToCart,
     getCartSnapshot,
@@ -303,10 +313,8 @@ export function StorefrontShell({
 
         {/* Coupon Lookup */}
         <CouponLookupSection
-          onSelectProduct={(productName) => {
-            setSelectedCategory("all");
-            setSearchQuery(productName);
-          }}
+          onCouponLoaded={applyCouponLookup}
+          onCouponCleared={clearCoupon}
         />
 
         {/* Catalog */}
@@ -372,36 +380,104 @@ export function StorefrontShell({
             ))}
           </div>
 
-          {filteredProducts.length === 0 ? (
-            <div className="mt-10 rounded-theme border border-border bg-surface p-10 text-center text-sm text-muted">
-              {products.length === 0
-                ? "Todavía no hay productos publicados en esta tienda."
-                : "No encontramos productos que coincidan con tu búsqueda."}
-            </div>
-          ) : (
-            <div className="mt-6 grid gap-4 sm:mt-8 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">
-              {filteredProducts.map((product, index) => (
-                <ProductCard
-                  key={product.id}
-                  product={product}
-                  categoryName={
-                    categoryMap.get(product.category_id ?? "") ?? "Hogar"
-                  }
-                  activePromotions={activePromotions}
-                  priority={index < 3}
-                  onAddToCart={handleAddToCart}
-                  onOpenGallery={(images, startIndex, productName) =>
-                    setGalleryState({
-                      open: true,
-                      images,
-                      activeIndex: startIndex,
-                      productName,
-                    })
-                  }
-                />
-              ))}
+          {activeCouponLookup && (
+            <div
+              role="status"
+              className="mt-6 flex flex-col justify-between gap-3 rounded-theme border border-primary/35 bg-primary/8 px-4 py-3 text-xs sm:flex-row sm:items-center sm:text-sm"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-primary px-2.5 py-0.5 font-mono text-xs font-bold text-primary-foreground">
+                  {activeCouponLookup.coupon_code}
+                </span>
+                <span className="font-semibold text-foreground">
+                  {activeCouponLookup.promotion.name}
+                </span>
+                <span className="text-muted">
+                  · Destacamos{" "}
+                  <strong className="text-foreground">
+                    {eligibleCount}
+                  </strong>{" "}
+                  {eligibleCount === 1
+                    ? "producto alcanzado"
+                    : "productos alcanzados"}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOnlyCouponProducts((prev) => !prev)}
+                  className={`rounded-theme border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    onlyCouponProducts
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-surface text-foreground hover:bg-subtle"
+                  }`}
+                >
+                  {onlyCouponProducts
+                    ? "Ver todo el catálogo"
+                    : "Ver solo productos del cupón"}
+                </button>
+                <button
+                  type="button"
+                  onClick={clearCoupon}
+                  className="rounded-theme border border-border bg-surface px-3 py-1.5 text-xs font-medium text-muted hover:text-foreground"
+                >
+                  Quitar cupón
+                </button>
+              </div>
             </div>
           )}
+
+          {(() => {
+            const displayedProducts =
+              activeCouponLookup && onlyCouponProducts
+                ? filteredProducts.filter((p) => isProductEligible(p))
+                : filteredProducts;
+
+            if (displayedProducts.length === 0) {
+              return (
+                <div className="mt-10 rounded-theme border border-border bg-surface p-10 text-center text-sm text-muted">
+                  {products.length === 0
+                    ? "Todavía no hay productos publicados en esta tienda."
+                    : "No encontramos productos que coincidan con tu búsqueda."}
+                </div>
+              );
+            }
+
+            return (
+              <div className="mt-6 grid gap-4 sm:mt-8 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">
+                {displayedProducts.map((product, index) => {
+                  const isCouponEligible = isProductEligible(product);
+                  return (
+                    <ProductCard
+                      key={product.id}
+                      product={product}
+                      categoryName={
+                        categoryMap.get(product.category_id ?? "") ?? "Hogar"
+                      }
+                      activePromotions={activePromotions}
+                      highlightedCoupon={
+                        isCouponEligible ? activeCouponLookup.promotion : null
+                      }
+                      dimmedByCoupon={
+                        activeCouponLookup != null && !isCouponEligible
+                      }
+                      priority={index < 3}
+                      onAddToCart={handleAddToCart}
+                      onOpenGallery={(images, startIndex, productName) =>
+                        setGalleryState({
+                          open: true,
+                          images,
+                          activeIndex: startIndex,
+                          productName,
+                        })
+                      }
+                    />
+                  );
+                })}
+              </div>
+            );
+          })()}
         </section>
 
         {/* Verified Store Reviews */}
