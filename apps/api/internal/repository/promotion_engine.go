@@ -11,10 +11,11 @@ import (
 )
 
 var (
-	ErrInvalidCoupon       = errors.New("coupon code is invalid, expired, or has reached its usage limit")
-	ErrCouponMinOrder      = errors.New("order does not meet the minimum amount required for this coupon")
-	ErrCouponNotApplicable = errors.New("coupon does not apply to any item in the cart")
-	ErrDuplicatePromoCode  = errors.New("promotion code already exists")
+	ErrInvalidCoupon               = errors.New("coupon code is invalid, expired, or has reached its usage limit")
+	ErrCouponMinOrder              = errors.New("order does not meet the minimum amount required for this coupon")
+	ErrCouponNotApplicable         = errors.New("El cupón solo aplica cuando todos los productos del carrito son compatibles con la promoción")
+	ErrCouponAlreadyUsedByCustomer = errors.New("Ya utilizaste este cupón anteriormente")
+	ErrDuplicatePromoCode          = errors.New("promotion code already exists")
 )
 
 // PromoCartLine represents a resolved cart item used by the promotion evaluation engine.
@@ -77,8 +78,14 @@ func EvaluatePromotions(
 	var bestDiscount int64
 
 	if matchedCoupon != nil {
+		validLinesCount := 0
+		for _, l := range lines {
+			if l.Quantity > 0 && l.UnitPriceCents > 0 {
+				validLinesCount++
+			}
+		}
 		eligibleSubtotal, eligibleLines := filterEligibleLines(lines, *matchedCoupon)
-		if len(eligibleLines) == 0 || eligibleSubtotal == 0 {
+		if len(eligibleLines) == 0 || eligibleSubtotal == 0 || len(eligibleLines) < validLinesCount {
 			return res, ErrCouponNotApplicable
 		}
 		if eligibleSubtotal < matchedCoupon.MinOrderCents {
@@ -155,7 +162,7 @@ func filterEligibleLines(lines []PromoCartLine, p domain.Promotion) (int64, []Pr
 		case domain.PromoScopeCategory:
 			matches = p.TargetID != nil && l.CategoryID != nil && *l.CategoryID == *p.TargetID
 		case domain.PromoScopeProduct:
-			matches = p.TargetID != nil && l.ProductID == *p.TargetID
+			matches = promoMatchesProduct(p, l.ProductID)
 		case domain.PromoScopeVariant:
 			matches = p.TargetID != nil && l.VariantID == *p.TargetID
 		}
@@ -165,6 +172,18 @@ func filterEligibleLines(lines []PromoCartLine, p domain.Promotion) (int64, []Pr
 		}
 	}
 	return subtotal, eligible
+}
+
+func promoMatchesProduct(p domain.Promotion, productID string) bool {
+	if len(p.TargetIDs) > 0 {
+		for _, tid := range p.TargetIDs {
+			if tid == productID {
+				return true
+			}
+		}
+		return false
+	}
+	return p.TargetID != nil && *p.TargetID == productID
 }
 
 func computePromotionDiscount(p domain.Promotion, eligibleSubtotal int64, eligibleLines []PromoCartLine) int64 {

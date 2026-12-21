@@ -28,6 +28,20 @@ func (h *PromotionHandler) ListActivePublic(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, promos)
 }
 
+func (h *PromotionHandler) LookupCoupon(w http.ResponseWriter, r *http.Request) {
+	code := r.URL.Query().Get("code")
+	res, err := h.repo.LookupPublicCoupon(r.Context(), code)
+	if err != nil {
+		if errors.Is(err, repository.ErrInvalidCoupon) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to look up coupon")
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (h *PromotionHandler) PreviewCart(w http.ResponseWriter, r *http.Request) {
 	var input repository.PreviewPromotionInput
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
@@ -149,7 +163,34 @@ func validatePromotionInput(in *repository.UpsertPromotionInput) string {
 	switch in.ScopeType {
 	case domain.PromoScopeStore:
 		in.TargetID = nil
-	case domain.PromoScopeCategory, domain.PromoScopeProduct, domain.PromoScopeVariant:
+		in.TargetIDs = nil
+	case domain.PromoScopeProduct:
+		cleanIDs := make([]string, 0, len(in.TargetIDs))
+		seen := make(map[string]struct{}, len(in.TargetIDs))
+		for _, raw := range in.TargetIDs {
+			trimmed := strings.TrimSpace(raw)
+			if trimmed == "" {
+				continue
+			}
+			if _, ok := seen[trimmed]; ok {
+				continue
+			}
+			seen[trimmed] = struct{}{}
+			cleanIDs = append(cleanIDs, trimmed)
+		}
+		if len(cleanIDs) > 0 {
+			in.TargetIDs = cleanIDs
+			first := cleanIDs[0]
+			in.TargetID = &first
+		} else if in.TargetID != nil && strings.TrimSpace(*in.TargetID) != "" {
+			trimmed := strings.TrimSpace(*in.TargetID)
+			in.TargetID = &trimmed
+			in.TargetIDs = []string{trimmed}
+		} else {
+			return "target_id or target_ids is required for product promotion scope"
+		}
+	case domain.PromoScopeCategory, domain.PromoScopeVariant:
+		in.TargetIDs = nil
 		if in.TargetID == nil || strings.TrimSpace(*in.TargetID) == "" {
 			return "target_id is required for non-store promotion scopes"
 		}
