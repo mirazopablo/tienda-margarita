@@ -62,3 +62,41 @@ func TestBuildCurrentAccountReminderWhatsAppURL(t *testing.T) {
 	}
 }
 
+func TestCurrentAccountHandler_CreateSaleDownPaymentValidation(t *testing.T) {
+	h := NewCurrentAccountHandler(nil, nil)
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "negative down payment",
+			body: `{"items":[{"variant_id":"v1","quantity":1}],"down_payment_cents":-500}`,
+		},
+		{
+			name: "missing down payment method",
+			body: `{"items":[{"variant_id":"v1","quantity":1}],"down_payment_cents":50000}`,
+		},
+		{
+			name: "invalid down payment method",
+			body: `{"items":[{"variant_id":"v1","quantity":1}],"down_payment_cents":50000,"down_payment_method":"btc"}`,
+		},
+		{
+			name: "invalid down payment receipt url",
+			body: `{"items":[{"variant_id":"v1","quantity":1}],"down_payment_cents":50000,"down_payment_method":"cash","down_payment_receipt_url":"javascript:alert(1)"}`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/current-accounts/acc-1/sales", bytes.NewBufferString(tc.body))
+			req.SetPathValue("id", "acc-1")
+			rec := httptest.NewRecorder()
+			h.CreateSale(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400 for %s, got %d (%s)", tc.name, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
