@@ -545,6 +545,10 @@ export function adminCreateCurrentAccountSale(
     due_in_days?: number;
     first_due_date?: string;
     interval_days?: number;
+    down_payment_cents?: number;
+    down_payment_method?: CurrentAccountPaymentMethod;
+    down_payment_receipt_url?: string;
+    down_payment_notes?: string;
     notes?: string;
     items: {
       variant_id: string;

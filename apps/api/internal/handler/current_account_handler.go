@@ -180,6 +180,20 @@ func (h *CurrentAccountHandler) CreateSale(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "installments_count must be between 1 and 36")
 		return
 	}
+	if input.DownPaymentCents < 0 {
+		writeError(w, http.StatusBadRequest, "down_payment_cents must be non-negative")
+		return
+	}
+	if input.DownPaymentCents > 0 {
+		if !validCurrentAccountPaymentMethods[strings.TrimSpace(input.DownPaymentMethod)] {
+			writeError(w, http.StatusBadRequest, "down_payment_method must be cash, transfer, mp, or card")
+			return
+		}
+		if !IsValidLogoURL(input.DownPaymentReceiptURL) {
+			writeError(w, http.StatusBadRequest, "down_payment_receipt_url must be empty, /uploads/..., or https://...")
+			return
+		}
+	}
 	for _, it := range input.Items {
 		if strings.TrimSpace(it.VariantID) == "" || it.Quantity <= 0 {
 			writeError(w, http.StatusBadRequest, "each item requires variant_id and positive quantity")
@@ -205,7 +219,11 @@ func (h *CurrentAccountHandler) CreateSale(w http.ResponseWriter, r *http.Reques
 		switch {
 		case errors.Is(err, repository.ErrNotFound):
 			writeError(w, http.StatusNotFound, "current account not found")
-		case errors.Is(err, repository.ErrInvalidVariant), errors.Is(err, repository.ErrInvalidInstallments):
+		case errors.Is(err, repository.ErrInvalidVariant),
+			errors.Is(err, repository.ErrInvalidInstallments),
+			errors.Is(err, repository.ErrInvalidDownPayment),
+			errors.Is(err, repository.ErrDownPaymentExceedsTotal),
+			errors.Is(err, repository.ErrInvalidDownPaymentMethod):
 			writeError(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, repository.ErrInsufficientStock), errors.Is(err, repository.ErrAccountInactive):
 			writeError(w, http.StatusConflict, err.Error())
