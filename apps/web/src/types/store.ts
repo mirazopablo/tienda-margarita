@@ -351,6 +351,8 @@ export interface Promotion {
   promo_type: PromoType;
   scope_type: PromoScopeType;
   target_id?: string | null;
+  target_ids: string[];
+  target_names?: string[];
   channel_scope: PromoChannelScope;
   code?: string | null;
   discount_percent?: number | null;
@@ -360,11 +362,24 @@ export interface Promotion {
   min_order_cents: number;
   max_uses?: number | null;
   uses_count: number;
+  one_per_customer: boolean;
   starts_at?: string | null;
   ends_at?: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface PromotionTargetProduct {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+export interface PublicCouponLookupResult {
+  promotion: Promotion;
+  coupon_code: string;
+  eligible_products: PromotionTargetProduct[];
 }
 
 export interface PromotionPreviewResult {
@@ -373,6 +388,7 @@ export interface PromotionPreviewResult {
   total_cents: number;
   applied_promotion?: Promotion | null;
   coupon_code?: string;
+  eligible_products?: PromotionTargetProduct[];
 }
 
 export function formatPriceCents(

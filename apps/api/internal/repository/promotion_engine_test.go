@@ -122,3 +122,41 @@ func TestEvaluatePromotions_CouponValidationAndMinOrder(t *testing.T) {
 	}
 }
 
+func TestEvaluatePromotions_MultiProductTargets(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	eligibleLines := []PromoCartLine{
+		{VariantID: "v1", ProductID: "p1", UnitPriceCents: 10000, Quantity: 1},
+		{VariantID: "v3", ProductID: "p3", UnitPriceCents: 30000, Quantity: 1},
+	}
+	code := "MULTI20"
+	promos := []domain.Promotion{
+		{
+			ID:              "promo-multi",
+			Name:            "20% en seleccionados",
+			PromoType:       domain.PromoTypePercentage,
+			ScopeType:       domain.PromoScopeProduct,
+			TargetID:        ptrStr("p1"),
+			TargetIDs:       []string{"p1", "p3"},
+			ChannelScope:    domain.PromoChannelAll,
+			Code:            &code,
+			DiscountPercent: ptrFloat(20),
+			IsActive:        true,
+		},
+	}
+
+	res, err := EvaluatePromotions(eligibleLines, domain.OrderChannelWeb, "multi20", promos, now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Eligible: p1 (10000) + p3 (30000) = 40000; 20% = 8000
+	if res.DiscountCents != 8000 || res.TotalCents != 32000 {
+		t.Fatalf("expected discount 8000 and total 32000, got discount=%d total=%d", res.DiscountCents, res.TotalCents)
+	}
+
+	// Mixed cart with an ineligible product (p2) must reject the coupon.
+	mixedLines := append(eligibleLines, PromoCartLine{VariantID: "v2", ProductID: "p2", UnitPriceCents: 20000, Quantity: 1})
+	if _, err := EvaluatePromotions(mixedLines, domain.OrderChannelWeb, "multi20", promos, now); !errors.Is(err, ErrCouponNotApplicable) {
+		t.Fatalf("expected ErrCouponNotApplicable for mixed cart, got %v", err)
+	}
+}
+

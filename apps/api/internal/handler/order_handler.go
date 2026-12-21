@@ -64,7 +64,9 @@ func (h *OrderHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 		case errors.Is(err, repository.ErrInvalidCoupon):
 			writeError(w, http.StatusNotFound, err.Error())
-		case errors.Is(err, repository.ErrCouponMinOrder), errors.Is(err, repository.ErrCouponNotApplicable):
+		case errors.Is(err, repository.ErrCouponMinOrder),
+			errors.Is(err, repository.ErrCouponNotApplicable),
+			errors.Is(err, repository.ErrCouponAlreadyUsedByCustomer):
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 		case errors.Is(err, repository.ErrInsufficientStock):
 			writeError(w, http.StatusConflict, err.Error())
