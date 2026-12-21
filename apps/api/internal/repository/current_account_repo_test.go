@@ -84,3 +84,65 @@ func TestAllocatePaymentFIFO_TargetedInstallmentFirst(t *testing.T) {
 	}
 }
 
+func TestValidateDownPayment_AndFinancedInstallmentSchedule(t *testing.T) {
+	// No down payment -> full amount financed
+	financed, err := ValidateDownPayment(1800000, 0, "")
+	if err != nil || financed != 1800000 {
+		t.Fatalf("expected 1800000 financed without down payment, got %d, %v", financed, err)
+	}
+
+	// Negative down payment -> ErrInvalidDownPayment
+	if _, err := ValidateDownPayment(1800000, -100, "cash"); !errors.Is(err, ErrInvalidDownPayment) {
+		t.Fatalf("expected ErrInvalidDownPayment, got %v", err)
+	}
+
+	// Down payment >= total -> ErrDownPaymentExceedsTotal
+	if _, err := ValidateDownPayment(1800000, 1800000, "cash"); !errors.Is(err, ErrDownPaymentExceedsTotal) {
+		t.Fatalf("expected ErrDownPaymentExceedsTotal for full payment, got %v", err)
+	}
+	if _, err := ValidateDownPayment(1800000, 2000000, "cash"); !errors.Is(err, ErrDownPaymentExceedsTotal) {
+		t.Fatalf("expected ErrDownPaymentExceedsTotal for overpayment, got %v", err)
+	}
+
+	// Invalid payment method when down payment > 0 -> ErrInvalidDownPaymentMethod
+	if _, err := ValidateDownPayment(1800000, 600000, ""); !errors.Is(err, ErrInvalidDownPaymentMethod) {
+		t.Fatalf("expected ErrInvalidDownPaymentMethod for empty method, got %v", err)
+	}
+	if _, err := ValidateDownPayment(1800000, 600000, "crypto"); !errors.Is(err, ErrInvalidDownPaymentMethod) {
+		t.Fatalf("expected ErrInvalidDownPaymentMethod for invalid method, got %v", err)
+	}
+
+	// Valid down payment (600000 on 1800000) -> 1200000 split into 3 equal installments of 400000
+	financed, err = ValidateDownPayment(1800000, 600000, domain.PaymentCash)
+	if err != nil || financed != 1200000 {
+		t.Fatalf("expected 1200000 financed, got %d, %v", financed, err)
+	}
+	firstDue := time.Date(2027, 1, 20, 0, 0, 0, 0, time.UTC)
+	specs, err := BuildInstallmentSchedule(financed, 3, firstDue, 30, nil)
+	if err != nil {
+		t.Fatalf("unexpected schedule error: %v", err)
+	}
+	if len(specs) != 3 || specs[0].AmountCents != 400000 || specs[1].AmountCents != 400000 || specs[2].AmountCents != 400000 {
+		t.Fatalf("unexpected financed installment amounts: %+v", specs)
+	}
+
+	// Subsequent FIFO payments pay off financed balance exactly and reject overpayment
+	states := make([]InstallmentAllocationState, len(specs))
+	for i, s := range specs {
+		states[i] = InstallmentAllocationState{
+			ID:                "inst-" + string(rune('1'+i)),
+			InstallmentNumber: s.Number,
+			AmountCents:       s.AmountCents,
+			PaidCents:         0,
+			DueDate:           s.DueDate,
+		}
+	}
+	if _, err := AllocatePaymentFIFO(states, 1200001, nil); !errors.Is(err, ErrPaymentExceedsBalance) {
+		t.Fatalf("expected ErrPaymentExceedsBalance above financed balance, got %v", err)
+	}
+	allocs, err := AllocatePaymentFIFO(states, 1200000, nil)
+	if err != nil || len(allocs) != 3 {
+		t.Fatalf("expected full payoff of 3 financed installments, got %+v, %v", allocs, err)
+	}
+}
+
