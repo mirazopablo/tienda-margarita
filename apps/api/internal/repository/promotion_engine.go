@@ -13,7 +13,7 @@ import (
 var (
 	ErrInvalidCoupon               = errors.New("coupon code is invalid, expired, or has reached its usage limit")
 	ErrCouponMinOrder              = errors.New("order does not meet the minimum amount required for this coupon")
-	ErrCouponNotApplicable         = errors.New("coupon does not apply to any item in the cart")
+	ErrCouponNotApplicable         = errors.New("El cupón solo aplica cuando todos los productos del carrito son compatibles con la promoción")
 	ErrCouponAlreadyUsedByCustomer = errors.New("Ya utilizaste este cupón anteriormente")
 	ErrDuplicatePromoCode          = errors.New("promotion code already exists")
 )
@@ -78,8 +78,14 @@ func EvaluatePromotions(
 	var bestDiscount int64
 
 	if matchedCoupon != nil {
+		validLinesCount := 0
+		for _, l := range lines {
+			if l.Quantity > 0 && l.UnitPriceCents > 0 {
+				validLinesCount++
+			}
+		}
 		eligibleSubtotal, eligibleLines := filterEligibleLines(lines, *matchedCoupon)
-		if len(eligibleLines) == 0 || eligibleSubtotal == 0 {
+		if len(eligibleLines) == 0 || eligibleSubtotal == 0 || len(eligibleLines) < validLinesCount {
 			return res, ErrCouponNotApplicable
 		}
 		if eligibleSubtotal < matchedCoupon.MinOrderCents {

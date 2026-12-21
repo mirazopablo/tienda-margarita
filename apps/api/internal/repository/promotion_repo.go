@@ -579,7 +579,6 @@ func loadEligibleProductsForPromotion(
 			FROM products
 			WHERE is_active = TRUE AND deleted_at IS NULL
 			ORDER BY name ASC
-			LIMIT 50
 		`)
 	case domain.PromoScopeCategory:
 		if p.TargetID == nil || *p.TargetID == "" {
