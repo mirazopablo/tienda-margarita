@@ -1,7 +1,14 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import { storeConfig } from "@/config/store.config";
 import { centsToPesosInput, parsePesosToCents } from "@/lib/pricing";
 import {
@@ -54,6 +61,7 @@ function DiscountReasonCombobox({
   onChange: (next: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const listboxId = useId();
 
   const filteredReasons = useMemo(() => {
     const q = normalizeSearchText(value);
@@ -70,6 +78,7 @@ function DiscountReasonCombobox({
         <input
           type="text"
           role="combobox"
+          aria-controls={listboxId}
           aria-expanded={open}
           aria-autocomplete="list"
           value={value}
@@ -126,6 +135,7 @@ function DiscountReasonCombobox({
 
       {open && (
         <ul
+          id={listboxId}
           role="listbox"
           className="absolute z-30 mt-1 max-h-48 w-full overflow-y-auto rounded-md border border-border bg-surface py-1 shadow-lg"
         >
@@ -248,6 +258,10 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
   const [installmentsCount, setInstallmentsCount] = useState("1");
   const [dueInDays, setDueInDays] = useState("30");
   const [intervalDays, setIntervalDays] = useState("30");
+  const [downPaymentPesos, setDownPaymentPesos] = useState("");
+  const [downPaymentMethod, setDownPaymentMethod] =
+    useState<CurrentAccountPaymentMethod>("cash");
+  const [downPaymentNotes, setDownPaymentNotes] = useState("");
   const [saleNotes, setSaleNotes] = useState("");
   const [submittingSale, setSubmittingSale] = useState(false);
 
@@ -553,9 +567,27 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
     }, 0);
   }, [draftLines]);
 
+  const parsedDownPaymentCents = parsePesosToCents(downPaymentPesos) ?? 0;
+  const downPaymentInvalid =
+    parsedDownPaymentCents > 0 && parsedDownPaymentCents >= draftTotalCents;
+  const financedCents = Math.max(0, draftTotalCents - parsedDownPaymentCents);
+  const parsedInstallments = Math.max(
+    1,
+    Math.min(36, Number(installmentsCount) || 1),
+  );
+  const estimatedInstallmentCents = Math.floor(
+    financedCents / parsedInstallments,
+  );
+
   async function handleSubmitSale(e: FormEvent) {
     e.preventDefault();
     if (!selectedAccountId || draftLines.length === 0) return;
+    if (downPaymentInvalid) {
+      setErrorMsg(
+        "El anticipo debe ser menor al total; para pago completo usá venta express.",
+      );
+      return;
+    }
 
     setSubmittingSale(true);
     setErrorMsg(null);
@@ -563,9 +595,16 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
       await adminCreateCurrentAccountSale(selectedAccountId, {
         channel: "pos",
         pricing_tier: pricingTier,
-        installments_count: Math.max(1, Math.min(36, Number(installmentsCount) || 1)),
+        installments_count: parsedInstallments,
         due_in_days: Math.max(1, Number(dueInDays) || 30),
         interval_days: Math.max(1, Number(intervalDays) || 30),
+        ...(parsedDownPaymentCents > 0
+          ? {
+              down_payment_cents: parsedDownPaymentCents,
+              down_payment_method: downPaymentMethod,
+              down_payment_notes: downPaymentNotes.trim() || "Anticipo inicial",
+            }
+          : {}),
         notes: saleNotes.trim(),
         items: draftLines.map((line) => ({
           variant_id: line.variantId,
@@ -577,6 +616,9 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
 
       setDraftLines([]);
       setSaleNotes("");
+      setDownPaymentPesos("");
+      setDownPaymentMethod("cash");
+      setDownPaymentNotes("");
       setInstallmentsCount("1");
       setDueInDays("30");
       await Promise.all([
@@ -1188,14 +1230,98 @@ export function AdminCurrentAccountsTab({ userRole }: { userRole: string }) {
                     </label>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-                    <p className="text-sm font-bold tabular-nums">
-                      Total a cuenta corriente:{" "}
-                      {formatPriceCents(draftTotalCents)}
+                  {/* Optional Down Payment / Anticipo */}
+                  <div className="space-y-2.5 rounded-md border border-border bg-background p-3.5 text-xs">
+                    <p className="font-semibold text-foreground">
+                      Anticipo / entrega hoy (opcional)
                     </p>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <label>
+                        <span className="block text-muted">
+                          Monto anticipo ($)
+                        </span>
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="any"
+                          value={downPaymentPesos}
+                          onChange={(e) => setDownPaymentPesos(e.target.value)}
+                          placeholder="0"
+                          className="mt-1 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm tabular-nums"
+                        />
+                      </label>
+
+                      <label>
+                        <span className="block text-muted">
+                          Medio de pago del anticipo
+                        </span>
+                        <select
+                          disabled={parsedDownPaymentCents <= 0}
+                          value={downPaymentMethod}
+                          onChange={(e) =>
+                            setDownPaymentMethod(
+                              e.target.value as CurrentAccountPaymentMethod,
+                            )
+                          }
+                          className="mt-1 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm disabled:opacity-50"
+                        >
+                          <option value="cash">Efectivo</option>
+                          <option value="transfer">Transferencia</option>
+                          <option value="mp">Mercado Pago</option>
+                          <option value="card">Tarjeta</option>
+                        </select>
+                      </label>
+
+                      <label>
+                        <span className="block text-muted">
+                          Nota del anticipo (opcional)
+                        </span>
+                        <input
+                          type="text"
+                          disabled={parsedDownPaymentCents <= 0}
+                          value={downPaymentNotes}
+                          onChange={(e) => setDownPaymentNotes(e.target.value)}
+                          placeholder="Anticipo inicial"
+                          className="mt-1 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm disabled:opacity-50"
+                        />
+                      </label>
+                    </div>
+
+                    {downPaymentInvalid && (
+                      <p className="font-medium text-red-700">
+                        El anticipo debe ser menor al total de la venta. Para cobro completo en el acto usá Caja Express.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+                    <div className="space-y-0.5 text-xs tabular-nums">
+                      <p className="text-sm font-bold text-foreground">
+                        Total venta: {formatPriceCents(draftTotalCents)}
+                      </p>
+                      {parsedDownPaymentCents > 0 && !downPaymentInvalid && (
+                        <p className="text-emerald-700">
+                          Anticipo hoy:{" "}
+                          <strong>
+                            {formatPriceCents(parsedDownPaymentCents)}
+                          </strong>{" "}
+                          ({PAYMENT_METHOD_LABELS[downPaymentMethod]})
+                        </p>
+                      )}
+                      <p className="text-muted">
+                        Saldo financiado:{" "}
+                        <strong className="text-foreground">
+                          {formatPriceCents(financedCents)}
+                        </strong>{" "}
+                        ({parsedInstallments}{" "}
+                        {parsedInstallments === 1 ? "cuota" : "cuotas"} de{" "}
+                        {formatPriceCents(estimatedInstallmentCents)})
+                      </p>
+                    </div>
                     <button
                       type="submit"
-                      disabled={submittingSale}
+                      disabled={submittingSale || downPaymentInvalid}
                       className="rounded-theme bg-primary px-5 py-2.5 text-xs font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
                     >
                       {submittingSale
