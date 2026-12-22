@@ -162,3 +162,21 @@ func TestCatalogAdminHandler_SyncCatalogValidation(t *testing.T) {
 	})
 }
 
+func TestCatalogAdminHandler_UpdateVariantAttributesValidation(t *testing.T) {
+	h := NewCatalogAdminHandler(nil, nil)
+
+	req := httptest.NewRequest(
+		http.MethodPatch,
+		"/api/v1/admin/variants/var-1",
+		strings.NewReader(`{"price_cents":100000,"stock":5,"is_active":true,"attributes":"invalid"}`),
+	)
+	req.SetPathValue("id", "var-1")
+	rec := httptest.NewRecorder()
+
+	h.UpdateVariant(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d (%s)", rec.Code, rec.Body.String())
+	}
+}
+

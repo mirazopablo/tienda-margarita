@@ -61,14 +61,22 @@ export interface ProductVariant {
   id: string;
   product_id: string;
   sku: string;
+  barcode?: string | null;
   price_cents: number;
   list_price_cents?: number | null;
   cost_cents?: number | null;
   stock: number;
+  min_stock?: number;
   attributes: Record<string, string>;
   is_active: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface VariantLookupResult {
+  product: Product;
+  variant: ProductVariant;
+  primary_image_url: string;
 }
 
 export interface ProductImage {
@@ -403,6 +411,7 @@ export interface CatalogSyncItem {
   stock: number;
   min_stock: number;
   attributes: Record<string, string>;
+  image_url?: string | null;
   is_active: boolean;
   updated_at: string;
 }

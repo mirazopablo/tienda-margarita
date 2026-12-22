@@ -60,6 +60,7 @@ type AdminVariantInput struct {
 	MinStock       int             `json:"min_stock"`
 	Attributes     json.RawMessage `json:"attributes"`
 	IsActive       bool            `json:"is_active"`
+	ImageURL       string          `json:"image_url"`
 }
 
 type AdminUpdateVariantInput struct {
@@ -73,6 +74,8 @@ type AdminUpdateVariantInput struct {
 	Barcode           *string
 	HasBarcode        bool
 	MinStock          *int
+	Attributes        json.RawMessage
+	HasAttributes     bool
 }
 
 type AdminAddImageInput struct {
@@ -120,6 +123,7 @@ type CatalogSyncItem struct {
 	Stock           int             `json:"stock"`
 	MinStock        int             `json:"min_stock"`
 	Attributes      json.RawMessage `json:"attributes"`
+	ImageURL        *string         `json:"image_url,omitempty"`
 	IsActive        bool            `json:"is_active"`
 	UpdatedAt       time.Time       `json:"updated_at"`
 }
@@ -519,10 +523,19 @@ func (r *CatalogAdminRepository) SyncCatalog(ctx context.Context, updatedSince *
 			pv.stock,
 			pv.min_stock,
 			pv.attributes,
+			img.url AS image_url,
 			pv.is_active,
 			GREATEST(p.updated_at, pv.updated_at) AS updated_at
 		FROM product_variants pv
 		INNER JOIN products p ON p.id = pv.product_id
+		LEFT JOIN LATERAL (
+			SELECT pi.url
+			FROM product_images pi
+			WHERE pi.product_id = p.id
+			  AND (pi.variant_id = pv.id OR pi.variant_id IS NULL)
+			ORDER BY (pi.variant_id = pv.id) DESC, pi.is_primary DESC, pi.sort_order ASC
+			LIMIT 1
+		) img ON TRUE
 		WHERE p.deleted_at IS NULL
 		  AND pv.deleted_at IS NULL
 	`
@@ -554,6 +567,7 @@ func (r *CatalogAdminRepository) SyncCatalog(ctx context.Context, updatedSince *
 			&item.Stock,
 			&item.MinStock,
 			&item.Attributes,
+			&item.ImageURL,
 			&item.IsActive,
 			&item.UpdatedAt,
 		); err != nil {
@@ -731,6 +745,12 @@ func (r *CatalogAdminRepository) DeleteProduct(ctx context.Context, productID st
 }
 
 func (r *CatalogAdminRepository) AddVariant(ctx context.Context, productID string, input AdminVariantInput) (domain.ProductVariant, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return domain.ProductVariant{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
 	sku := strings.TrimSpace(input.SKU)
 	if sku == "" {
 		sku = fmt.Sprintf("SKU-%d", time.Now().UnixNano()%100000)
@@ -742,7 +762,7 @@ func (r *CatalogAdminRepository) AddVariant(ctx context.Context, productID strin
 	barcode := normalizeOptionalText(input.Barcode)
 
 	var v domain.ProductVariant
-	err := r.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO product_variants (product_id, sku, barcode, price_cents, list_price_cents, cost_cents, stock, min_stock, attributes, is_active)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE)
 		RETURNING id, product_id, sku, barcode, price_cents, list_price_cents, cost_cents, stock, min_stock, attributes, is_active, created_at, updated_at
@@ -752,6 +772,19 @@ func (r *CatalogAdminRepository) AddVariant(ctx context.Context, productID strin
 	)
 	if err != nil {
 		return domain.ProductVariant{}, mapVariantConstraintError(err)
+	}
+
+	if imgURL := strings.TrimSpace(input.ImageURL); imgURL != "" {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO product_images (product_id, variant_id, url, alt_text, sort_order, is_primary)
+			VALUES ($1, $2, $3, $4, 0, FALSE)
+		`, productID, v.ID, imgURL, sku); err != nil {
+			return domain.ProductVariant{}, err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return domain.ProductVariant{}, err
 	}
 	return v, nil
 }
@@ -767,10 +800,11 @@ func (r *CatalogAdminRepository) UpdateVariant(ctx context.Context, variantID st
 		    is_active = $7,
 		    barcode = CASE WHEN $8 THEN $9 ELSE barcode END,
 		    min_stock = COALESCE($10, min_stock),
+		    attributes = CASE WHEN $11 THEN $12 ELSE attributes END,
 		    updated_at = NOW()
-		WHERE id = $11 AND deleted_at IS NULL
+		WHERE id = $13 AND deleted_at IS NULL
 		RETURNING id, product_id, sku, barcode, price_cents, list_price_cents, cost_cents, stock, min_stock, attributes, is_active, created_at, updated_at
-	`, input.PriceCents, input.HasListPriceCents, input.ListPriceCents, input.HasCostCents, input.CostCents, input.Stock, input.IsActive, input.HasBarcode, normalizeOptionalText(input.Barcode), input.MinStock, variantID).Scan(
+	`, input.PriceCents, input.HasListPriceCents, input.ListPriceCents, input.HasCostCents, input.CostCents, input.Stock, input.IsActive, input.HasBarcode, normalizeOptionalText(input.Barcode), input.MinStock, input.HasAttributes, input.Attributes, variantID).Scan(
 		&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.ListPriceCents, &v.CostCents, &v.Stock, &v.MinStock,
 		&v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
 	)
