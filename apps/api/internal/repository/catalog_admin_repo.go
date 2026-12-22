@@ -107,6 +107,32 @@ type AdminProductFilter struct {
 	Offset       int
 }
 
+// CatalogSyncItem contains only the critical pricing, stock, and availability fields for fast POS/mobile sync.
+type CatalogSyncItem struct {
+	ProductID       string          `json:"product_id"`
+	ProductName     string          `json:"product_name"`
+	ProductIsActive bool            `json:"product_is_active"`
+	VariantID       string          `json:"variant_id"`
+	SKU             string          `json:"sku"`
+	Barcode         *string         `json:"barcode,omitempty"`
+	PriceCents      int64           `json:"price_cents"`
+	ListPriceCents  *int64          `json:"list_price_cents,omitempty"`
+	Stock           int             `json:"stock"`
+	MinStock        int             `json:"min_stock"`
+	Attributes      json.RawMessage `json:"attributes"`
+	IsActive        bool            `json:"is_active"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+}
+
+// CatalogSyncResult is the lightweight payload returned by GET /api/v1/admin/catalog/sync.
+type CatalogSyncResult struct {
+	Items             []CatalogSyncItem `json:"items"`
+	DeletedVariantIDs []string          `json:"deleted_variant_ids,omitempty"`
+	DeletedProductIDs []string          `json:"deleted_product_ids,omitempty"`
+	Incremental       bool              `json:"incremental"`
+	ServerTime        string            `json:"server_time"`
+}
+
 type BulkPricingInput struct {
 	CategoryID        *string `json:"category_id"`
 	PercentDelta      float64 `json:"percent_delta"`
@@ -472,6 +498,116 @@ func (r *CatalogAdminRepository) ListDeletedProductIDsSince(ctx context.Context,
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// SyncCatalog returns a lightweight snapshot (or incremental delta when updatedSince is set)
+// containing only pricing, stock, and availability fields for Quick Sales / POS clients.
+func (r *CatalogAdminRepository) SyncCatalog(ctx context.Context, updatedSince *time.Time) (CatalogSyncResult, error) {
+	// Capture serverTime before querying so concurrent updates are not skipped on the next cursor.
+	serverTime := time.Now().UTC().Format(time.RFC3339)
+
+	query := `
+		SELECT
+			p.id,
+			p.name,
+			p.is_active,
+			pv.id,
+			pv.sku,
+			pv.barcode,
+			pv.price_cents,
+			pv.list_price_cents,
+			pv.stock,
+			pv.min_stock,
+			pv.attributes,
+			pv.is_active,
+			GREATEST(p.updated_at, pv.updated_at) AS updated_at
+		FROM product_variants pv
+		INNER JOIN products p ON p.id = pv.product_id
+		WHERE p.deleted_at IS NULL
+		  AND pv.deleted_at IS NULL
+	`
+	var args []any
+	if updatedSince != nil {
+		args = append(args, *updatedSince)
+		query += " AND (p.updated_at >= $1 OR pv.updated_at >= $1)"
+	}
+	query += " ORDER BY p.name ASC, pv.sku ASC"
+
+	rows, err := r.pool.Query(ctx, query, args...)
+	if err != nil {
+		return CatalogSyncResult{}, err
+	}
+	defer rows.Close()
+
+	items := make([]CatalogSyncItem, 0)
+	for rows.Next() {
+		var item CatalogSyncItem
+		if err := rows.Scan(
+			&item.ProductID,
+			&item.ProductName,
+			&item.ProductIsActive,
+			&item.VariantID,
+			&item.SKU,
+			&item.Barcode,
+			&item.PriceCents,
+			&item.ListPriceCents,
+			&item.Stock,
+			&item.MinStock,
+			&item.Attributes,
+			&item.IsActive,
+			&item.UpdatedAt,
+		); err != nil {
+			return CatalogSyncResult{}, err
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return CatalogSyncResult{}, err
+	}
+
+	result := CatalogSyncResult{
+		Items:       items,
+		Incremental: updatedSince != nil,
+		ServerTime:  serverTime,
+	}
+
+	if updatedSince != nil {
+		deletedProductIDs, err := r.ListDeletedProductIDsSince(ctx, *updatedSince)
+		if err != nil {
+			return CatalogSyncResult{}, err
+		}
+		result.DeletedProductIDs = deletedProductIDs
+
+		vRows, err := r.pool.Query(ctx, `
+			SELECT pv.id
+			FROM product_variants pv
+			INNER JOIN products p ON p.id = pv.product_id
+			WHERE pv.deleted_at >= $1
+			   OR (pv.is_active = FALSE AND pv.updated_at >= $1)
+			   OR p.deleted_at >= $1
+			   OR (p.is_active = FALSE AND p.updated_at >= $1)
+			ORDER BY pv.updated_at DESC
+		`, *updatedSince)
+		if err != nil {
+			return CatalogSyncResult{}, err
+		}
+		defer vRows.Close()
+
+		deletedVariantIDs := make([]string, 0)
+		for vRows.Next() {
+			var id string
+			if err := vRows.Scan(&id); err != nil {
+				return CatalogSyncResult{}, err
+			}
+			deletedVariantIDs = append(deletedVariantIDs, id)
+		}
+		if err := vRows.Err(); err != nil {
+			return CatalogSyncResult{}, err
+		}
+		result.DeletedVariantIDs = deletedVariantIDs
+	}
+
+	return result, nil
 }
 
 func (r *CatalogAdminRepository) CreateProduct(ctx context.Context, input AdminCreateProductInput) (domain.Product, error) {

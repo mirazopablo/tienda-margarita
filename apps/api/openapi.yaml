@@ -773,6 +773,54 @@ paths:
         "403": { $ref: "#/components/responses/Error403" }
         "404": { $ref: "#/components/responses/Error404" }
 
+  /api/v1/admin/catalog/sync:
+    get:
+      tags: [AdminCatalog]
+      security: [{ BearerAuth: [] }]
+      summary: Sincronización liviana de precios, stock y estado activo para Ventas Rápidas / móvil
+      parameters:
+        - in: query
+          name: updated_since
+          schema: { type: string, format: date-time }
+          description: Cursor RFC3339 devuelto en server_time para obtener solo deltas desde la última sincronización
+      responses:
+        "200":
+          description: Snapshot o delta liviano de precios y stock por variante
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, incremental, server_time]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [product_id, product_name, product_is_active, variant_id, sku, price_cents, stock, min_stock, is_active, updated_at]
+                      properties:
+                        product_id: { type: string, format: uuid }
+                        product_name: { type: string }
+                        product_is_active: { type: boolean }
+                        variant_id: { type: string, format: uuid }
+                        sku: { type: string }
+                        barcode: { type: string, nullable: true }
+                        price_cents: { type: integer, format: int64 }
+                        list_price_cents: { type: integer, format: int64, nullable: true }
+                        stock: { type: integer }
+                        min_stock: { type: integer }
+                        attributes: { type: object, additionalProperties: true }
+                        is_active: { type: boolean }
+                        updated_at: { type: string, format: date-time }
+                  deleted_variant_ids:
+                    type: array
+                    items: { type: string, format: uuid }
+                  deleted_product_ids:
+                    type: array
+                    items: { type: string, format: uuid }
+                  incremental: { type: boolean }
+                  server_time: { type: string, format: date-time }
+        "400": { $ref: "#/components/responses/Error400" }
+
   /api/v1/admin/products:
     get:
       tags: [AdminCatalog]
