@@ -14,6 +14,8 @@ import type {
   Order,
   OrderStatus,
   Product,
+  ProductImage,
+  ProductVariant,
   PromoChannelScope,
   PromoScopeType,
   PromoType,
@@ -29,6 +31,7 @@ import type {
   StoreSettings,
   SubmitReviewsPayload,
   SubmitReviewsResult,
+  VariantLookupResult,
 } from "@/types/store";
 
 export const API_BASE_URL =
@@ -387,6 +390,7 @@ export interface AdminCreateProductPayload {
   name: string;
   description: string;
   sku: string;
+  barcode?: string | null;
   price_cents: number;
   list_price_cents?: number | null;
   cost_cents?: number | null;
@@ -433,9 +437,11 @@ export function adminUpdateVariant(
     cost_cents?: number | null;
     stock: number;
     is_active: boolean;
+    barcode?: string | null;
+    attributes?: Record<string, string>;
   },
-): Promise<unknown> {
-  return apiFetch(`/api/v1/admin/variants/${variantId}`, {
+): Promise<ProductVariant> {
+  return apiFetch<ProductVariant>(`/api/v1/admin/variants/${variantId}`, {
     method: "PATCH",
     body: JSON.stringify(payload),
   });
@@ -445,17 +451,37 @@ export function adminAddVariant(
   productId: string,
   payload: {
     sku: string;
+    barcode?: string | null;
     price_cents: number;
     list_price_cents?: number | null;
     cost_cents?: number | null;
     stock: number;
     attributes: Record<string, string>;
+    image_url?: string;
   },
-): Promise<unknown> {
-  return apiFetch(`/api/v1/admin/products/${productId}/variants`, {
-    method: "POST",
-    body: JSON.stringify(payload),
+): Promise<ProductVariant> {
+  return apiFetch<ProductVariant>(
+    `/api/v1/admin/products/${productId}/variants`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function adminDeleteVariant(variantId: string): Promise<void> {
+  return apiFetch<void>(`/api/v1/admin/variants/${variantId}`, {
+    method: "DELETE",
   });
+}
+
+export function adminGetVariantByCode(
+  code: string,
+): Promise<VariantLookupResult> {
+  return apiFetch<VariantLookupResult>(
+    `/api/v1/admin/variants/by-code/${encodeURIComponent(code.trim())}`,
+    { cache: "no-store" },
+  );
 }
 
 export function adminUploadImage(file: File): Promise<{ url: string }> {
@@ -481,16 +507,51 @@ export function adminAttachProductImage(
 export function adminAttachProductImages(
   productId: string,
   images: {
+    variant_id?: string | null;
     url: string;
     alt_text: string;
     sort_order?: number;
     is_primary?: boolean;
   }[],
-): Promise<unknown> {
-  return apiFetch(`/api/v1/admin/products/${productId}/images`, {
-    method: "POST",
-    body: JSON.stringify({ images }),
-  });
+): Promise<ProductImage[]> {
+  return apiFetch<ProductImage[]>(
+    `/api/v1/admin/products/${productId}/images`,
+    {
+      method: "POST",
+      body: JSON.stringify({ images }),
+    },
+  );
+}
+
+export function adminUpdateProductImage(
+  productId: string,
+  imageId: string,
+  payload: {
+    variant_id?: string | null;
+    alt_text?: string;
+    sort_order?: number;
+    is_primary?: boolean;
+  },
+): Promise<ProductImage> {
+  return apiFetch<ProductImage>(
+    `/api/v1/admin/products/${productId}/images/${imageId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function adminDeleteProductImage(
+  productId: string,
+  imageId: string,
+): Promise<void> {
+  return apiFetch<void>(
+    `/api/v1/admin/products/${productId}/images/${imageId}`,
+    {
+      method: "DELETE",
+    },
+  );
 }
 
 export function adminUpdateBootstrapConfig(payload: {
