@@ -415,19 +415,17 @@ export default function AdminDashboardPage() {
           >
             Órdenes y Comprobantes
           </button>
-          {bootstrap?.modules?.pos_express !== false && (
-            <button
-              type="button"
-              onClick={() => setActiveTab("quick_sales")}
-              className={`shrink-0 rounded-theme px-4 py-2 text-xs font-semibold sm:text-sm ${
-                activeTab === "quick_sales"
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-surface text-foreground border border-border hover:bg-subtle"
-              }`}
-            >
-              Ventas Rápidas
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setActiveTab("quick_sales")}
+            className={`shrink-0 rounded-theme px-4 py-2 text-xs font-semibold sm:text-sm ${
+              activeTab === "quick_sales"
+                ? "bg-primary text-primary-foreground"
+                : "bg-surface text-foreground border border-border hover:bg-subtle"
+            }`}
+          >
+            Ventas Rápidas
+          </button>
           <button
             type="button"
             onClick={() => setActiveTab("catalog")}
