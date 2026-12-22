@@ -140,3 +140,25 @@ func TestSanitizePublicOrder_StripsUnitCostSnapshot(t *testing.T) {
 	}
 }
 
+func TestCatalogAdminHandler_SyncCatalogValidation(t *testing.T) {
+	h := NewCatalogAdminHandler(nil, nil)
+
+	t.Run("rejects invalid updated_since timestamp", func(t *testing.T) {
+		req := httptest.NewRequest(
+			http.MethodGet,
+			"/api/v1/admin/catalog/sync?updated_since=not-a-timestamp",
+			nil,
+		)
+		rec := httptest.NewRecorder()
+
+		h.SyncCatalog(rec, req)
+
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d (%s)", rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), "RFC3339") {
+			t.Fatalf("expected RFC3339 error message, got %s", rec.Body.String())
+		}
+	})
+}
+
