@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { AdminCatalogTab } from "@/components/AdminCatalogTab";
 import { AdminCurrentAccountsTab } from "@/components/AdminCurrentAccountsTab";
 import { AdminPromotionsTab } from "@/components/AdminPromotionsTab";
+import { AdminQuickSalesTab } from "@/components/AdminQuickSalesTab";
 import { AdminReviewsTab } from "@/components/AdminReviewsTab";
 import { storeConfig } from "@/config/store.config";
 import {
@@ -102,7 +103,13 @@ export default function AdminDashboardPage() {
   const [user, setUser] = useState<AdminUser | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [activeTab, setActiveTab] = useState<
-    "orders" | "catalog" | "current_accounts" | "promotions" | "reviews" | "settings"
+    | "orders"
+    | "quick_sales"
+    | "catalog"
+    | "current_accounts"
+    | "promotions"
+    | "reviews"
+    | "settings"
   >("orders");
   const [bootstrap, setBootstrap] = useState<StoreBootstrap | null>(null);
   const [savingModules, setSavingModules] = useState(false);
@@ -407,6 +414,17 @@ export default function AdminDashboardPage() {
             }`}
           >
             Órdenes y Comprobantes
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("quick_sales")}
+            className={`shrink-0 rounded-theme px-4 py-2 text-xs font-semibold sm:text-sm ${
+              activeTab === "quick_sales"
+                ? "bg-primary text-primary-foreground"
+                : "bg-surface text-foreground border border-border hover:bg-subtle"
+            }`}
+          >
+            Ventas Rápidas
           </button>
           <button
             type="button"
@@ -795,6 +813,8 @@ export default function AdminDashboardPage() {
             )}
           </section>
         )}
+
+        {activeTab === "quick_sales" && <AdminQuickSalesTab />}
 
         {activeTab === "catalog" && <AdminCatalogTab />}
 

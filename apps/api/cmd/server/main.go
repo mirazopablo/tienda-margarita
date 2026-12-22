@@ -179,6 +179,7 @@ func main() {
 	adminMux.HandleFunc("PATCH /api/v1/admin/categories/{id}", catalogAdminHandler.UpdateCategory)
 	adminMux.HandleFunc("DELETE /api/v1/admin/categories/{id}", auth.RequireAdminOnly(catalogAdminHandler.DeleteCategory))
 	adminMux.HandleFunc("GET /api/v1/admin/products", catalogAdminHandler.ListProducts)
+	adminMux.HandleFunc("GET /api/v1/admin/catalog/sync", catalogAdminHandler.SyncCatalog)
 	adminMux.HandleFunc("POST /api/v1/admin/products", catalogAdminHandler.CreateProduct)
 	adminMux.HandleFunc("PUT /api/v1/admin/products/{id}", catalogAdminHandler.UpdateProduct)
 	adminMux.HandleFunc("DELETE /api/v1/admin/products/{id}", auth.RequireAdminOnly(catalogAdminHandler.DeleteProduct))

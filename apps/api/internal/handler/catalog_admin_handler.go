@@ -155,6 +155,28 @@ func (h *CatalogAdminHandler) ListProducts(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, res)
 }
 
+// SyncCatalog serves a lightweight pricing/stock snapshot (or incremental delta with ?updated_since=RFC3339).
+func (h *CatalogAdminHandler) SyncCatalog(w http.ResponseWriter, r *http.Request) {
+	var updatedSince *time.Time
+	if rawSince := strings.TrimSpace(r.URL.Query().Get("updated_since")); rawSince != "" {
+		parsed, err := time.Parse(time.RFC3339, rawSince)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "updated_since must be RFC3339 timestamp")
+			return
+		}
+		updatedSince = &parsed
+	}
+
+	result, err := h.repo.SyncCatalog(r.Context(), updatedSince)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to sync catalog")
+		return
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (h *CatalogAdminHandler) CreateProduct(w http.ResponseWriter, r *http.Request) {
 	var input repository.AdminCreateProductInput
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {

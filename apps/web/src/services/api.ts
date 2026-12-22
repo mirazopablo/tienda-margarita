@@ -1,6 +1,8 @@
 import type {
   AdminUser,
+  CatalogSyncResponse,
   Category,
+  CreateExpressOrderPayload,
   CreateOrderPayload,
   CurrentAccount,
   CurrentAccountDetail,
@@ -355,6 +357,29 @@ export async function adminListProducts(): Promise<Product[]> {
     { cache: "no-store" },
   );
   return res.items;
+}
+
+export function adminSyncCatalog(
+  updatedSince?: string,
+): Promise<CatalogSyncResponse> {
+  const params = new URLSearchParams();
+  if (updatedSince) {
+    params.set("updated_since", updatedSince);
+  }
+  const qs = params.toString();
+  return apiFetch<CatalogSyncResponse>(
+    `/api/v1/admin/catalog/sync${qs ? `?${qs}` : ""}`,
+    { cache: "no-store" },
+  );
+}
+
+export function adminCreateExpressOrder(
+  payload: CreateExpressOrderPayload,
+): Promise<Order> {
+  return apiFetch<Order>("/api/v1/admin/orders/express", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export interface AdminCreateProductPayload {
