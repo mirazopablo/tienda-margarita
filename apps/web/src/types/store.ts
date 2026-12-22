@@ -391,6 +391,46 @@ export interface PromotionPreviewResult {
   eligible_products?: PromotionTargetProduct[];
 }
 
+export interface CatalogSyncItem {
+  product_id: string;
+  product_name: string;
+  product_is_active: boolean;
+  variant_id: string;
+  sku: string;
+  barcode?: string | null;
+  price_cents: number;
+  list_price_cents?: number | null;
+  stock: number;
+  min_stock: number;
+  attributes: Record<string, string>;
+  is_active: boolean;
+  updated_at: string;
+}
+
+export interface CatalogSyncResponse {
+  items: CatalogSyncItem[];
+  deleted_variant_ids?: string[];
+  deleted_product_ids?: string[];
+  incremental: boolean;
+  server_time: string;
+}
+
+export type ExpressOrderChannel = "pos" | "fair_offline" | "dm";
+export type ExpressPaymentMethod = "cash" | "transfer" | "mp" | "card";
+
+export interface CreateExpressOrderPayload {
+  idempotency_key: string;
+  occurred_at?: string;
+  payment_method: ExpressPaymentMethod;
+  channel: ExpressOrderChannel;
+  notes?: string;
+  items: {
+    variant_id: string;
+    quantity: number;
+    unit_price_cents?: number;
+  }[];
+}
+
 export function formatPriceCents(
   cents: number,
   locale = "es-AR",
