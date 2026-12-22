@@ -92,6 +92,16 @@ export function ProductCard({
     : false;
   const hasMultipleImages = images.length > 1;
 
+  function handleSelectVariant(variantId: string) {
+    setSelectedId(variantId);
+    const variantImageIdx = images.findIndex(
+      (img) => img.variant_id === variantId,
+    );
+    if (variantImageIdx !== -1) {
+      setActiveImageIndex(variantImageIdx);
+    }
+  }
+
   if (!activeVariant) {
     return null;
   }
@@ -381,7 +391,7 @@ export function ProductCard({
                   <button
                     key={variant.id}
                     type="button"
-                    onClick={() => setSelectedId(variant.id)}
+                    onClick={() => handleSelectVariant(variant.id)}
                     aria-pressed={isSelected}
                     className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
                       isSelected

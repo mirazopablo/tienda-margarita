@@ -1,10 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import {
   ApiError,
   adminCreateExpressOrder,
+  adminGetVariantByCode,
   adminSyncCatalog,
+  resolveAssetUrl,
 } from "@/services/api";
 import {
   formatPriceCents,
@@ -204,6 +214,56 @@ export function AdminQuickSalesTab() {
     });
   }
 
+  async function handleSearchKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+    if (e.key !== "Enter") return;
+    const code = searchQuery.trim();
+    if (!code) return;
+    e.preventDefault();
+
+    const normalized = code.toLowerCase();
+    const localMatch = Object.values(itemsByVariant).find(
+      (item) =>
+        item.is_active &&
+        item.product_is_active &&
+        ((item.barcode ?? "").toLowerCase() === normalized ||
+          item.sku.toLowerCase() === normalized),
+    );
+
+    if (localMatch) {
+      addToCart(localMatch.variant_id);
+      setSearchQuery("");
+      return;
+    }
+
+    try {
+      const lookup = await adminGetVariantByCode(code);
+      const syncedItem: CatalogSyncItem = {
+        product_id: lookup.product.id,
+        product_name: lookup.product.name,
+        product_is_active: lookup.product.is_active,
+        variant_id: lookup.variant.id,
+        sku: lookup.variant.sku,
+        barcode: lookup.variant.barcode ?? null,
+        price_cents: lookup.variant.price_cents,
+        list_price_cents: lookup.variant.list_price_cents ?? null,
+        stock: lookup.variant.stock,
+        min_stock: lookup.variant.min_stock ?? 0,
+        attributes: lookup.variant.attributes ?? {},
+        image_url: lookup.primary_image_url || null,
+        is_active: lookup.variant.is_active,
+        updated_at: lookup.variant.updated_at,
+      };
+      setItemsByVariant((prev) => ({
+        ...prev,
+        [syncedItem.variant_id]: syncedItem,
+      }));
+      addToCart(syncedItem.variant_id);
+      setSearchQuery("");
+    } catch {
+      setSaleError(`No se encontró una variante con el código "${code}".`);
+    }
+  }
+
   function updateCartQuantity(variantId: string, delta: number) {
     setSaleError(null);
     setCart((prev) =>
@@ -373,7 +433,8 @@ export function AdminQuickSalesTab() {
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar por producto, SKU o código de barras…"
+              onKeyDown={(e) => void handleSearchKeyDown(e)}
+              placeholder="Buscar o escanear código de barras / SKU (Enter para agregar)…"
               aria-label="Buscar producto por nombre, SKU o código de barras"
               className="min-w-[220px] flex-1 rounded-md border border-border bg-surface px-3 py-2 text-sm"
             />
@@ -412,27 +473,41 @@ export function AdminQuickSalesTab() {
                     key={item.variant_id}
                     className="flex flex-col justify-between gap-3 rounded-theme border border-border bg-surface p-3.5"
                   >
-                    <div className="space-y-1">
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="text-sm font-semibold leading-snug">
-                          {item.product_name}
-                        </h3>
-                        <span
-                          className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${
-                            outOfStock
-                              ? "bg-red-50 text-red-700"
-                              : lowStock
-                                ? "bg-amber-50 text-amber-800"
-                                : "bg-subtle text-muted"
-                          }`}
-                        >
-                          {outOfStock ? "Sin stock" : `Stock: ${item.stock}`}
-                        </span>
+                    <div className="flex items-start gap-3">
+                      {item.image_url && (
+                        <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded border border-border bg-subtle">
+                          <Image
+                            src={resolveAssetUrl(item.image_url)}
+                            alt={item.product_name}
+                            fill
+                            unoptimized
+                            className="object-cover"
+                          />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="text-sm font-semibold leading-snug">
+                            {item.product_name}
+                          </h3>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${
+                              outOfStock
+                                ? "bg-red-50 text-red-700"
+                                : lowStock
+                                  ? "bg-amber-50 text-amber-800"
+                                  : "bg-subtle text-muted"
+                            }`}
+                          >
+                            {outOfStock ? "Sin stock" : `Stock: ${item.stock}`}
+                          </span>
+                        </div>
+                        <p className="text-xs text-muted">
+                          SKU: {item.sku}
+                          {attrLabel ? ` · ${attrLabel}` : ""}
+                          {item.barcode ? ` · EAN: ${item.barcode}` : ""}
+                        </p>
                       </div>
-                      <p className="text-xs text-muted">
-                        SKU: {item.sku}
-                        {attrLabel ? ` · ${attrLabel}` : ""}
-                      </p>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-1">

@@ -809,6 +809,7 @@ paths:
                         stock: { type: integer }
                         min_stock: { type: integer }
                         attributes: { type: object, additionalProperties: true }
+                        image_url: { type: string, nullable: true }
                         is_active: { type: boolean }
                         updated_at: { type: string, format: date-time }
                   deleted_variant_ids:
