@@ -291,6 +291,7 @@ func (h *CatalogAdminHandler) UpdateVariant(w http.ResponseWriter, r *http.Reque
 		IsActive       bool            `json:"is_active"`
 		Barcode        json.RawMessage `json:"barcode"`
 		MinStock       *int            `json:"min_stock"`
+		Attributes     json.RawMessage `json:"attributes"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON payload")
@@ -351,6 +352,15 @@ func (h *CatalogAdminHandler) UpdateVariant(w http.ResponseWriter, r *http.Reque
 			}
 			input.Barcode = &b
 		}
+	}
+	if len(req.Attributes) > 0 {
+		var attrsMap map[string]string
+		if err := json.Unmarshal(req.Attributes, &attrsMap); err != nil {
+			writeError(w, http.StatusBadRequest, "attributes must be a JSON object of string values")
+			return
+		}
+		input.HasAttributes = true
+		input.Attributes = req.Attributes
 	}
 
 	variant, err := h.repo.UpdateVariant(r.Context(), variantID, input)
