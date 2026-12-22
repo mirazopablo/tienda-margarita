@@ -11,11 +11,14 @@ import {
 } from "react";
 import {
   ApiError,
+  adminAddVariant,
   adminAttachProductImages,
   adminCreateCategory,
   adminCreateProduct,
   adminDeleteCategory,
   adminDeleteProduct,
+  adminDeleteProductImage,
+  adminDeleteVariant,
   adminListCategories,
   adminListProducts,
   adminUpdateProduct,
@@ -59,13 +62,29 @@ function createStagedPhoto(file: File): StagedPhoto {
   };
 }
 
+function getPrimaryAttributeKey(attributes: Record<string, string>): string {
+  const keys = Object.keys(attributes ?? {});
+  return keys[0] || "presentacion";
+}
+
 function VariantRow({
+  product,
   variant,
+  canDelete,
   onSaved,
+  onError,
 }: {
+  product: Product;
   variant: ProductVariant;
+  canDelete: boolean;
   onSaved: () => Promise<void>;
+  onError: (msg: string) => void;
 }) {
+  const primaryAttrKey = getPrimaryAttributeKey(variant.attributes);
+  const [label, setLabel] = useState(
+    Object.values(variant.attributes ?? {}).join(" · ") || variant.sku,
+  );
+  const [barcode, setBarcode] = useState(variant.barcode ?? "");
   const [pricingMode, setPricingMode] = useState<PricingMode>("direct");
   const [costPesos, setCostPesos] = useState(
     centsToPesosInput(variant.cost_cents),
@@ -85,6 +104,10 @@ function VariantRow({
   });
   const [stock, setStock] = useState(String(variant.stock));
   const [saving, setSaving] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  const variantImage =
+    product.images?.find((img) => img.variant_id === variant.id) ?? null;
 
   function handleCostChange(nextCost: string) {
     setCostPesos(nextCost);
@@ -145,15 +168,76 @@ function VariantRow({
 
   async function handleSave() {
     setSaving(true);
+    onError("");
     try {
+      const nextAttrs: Record<string, string> = {
+        ...(variant.attributes ?? {}),
+        [primaryAttrKey]: label.trim() || variant.sku,
+      };
       await adminUpdateVariant(variant.id, {
         price_cents: parsedPriceCents,
         list_price_cents: parsedListPriceCents,
         cost_cents: parsedCostCents,
         stock: Math.max(0, Math.round(Number(stock) || 0)),
         is_active: variant.is_active,
+        barcode: barcode.trim() || null,
+        attributes: nextAttrs,
       });
       await onSaved();
+    } catch (err) {
+      onError(
+        err instanceof ApiError
+          ? err.message
+          : "No se pudo guardar la variante",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleVariantPhotoUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadingPhoto(true);
+    onError("");
+    try {
+      const uploaded = await adminUploadImage(file);
+      if (variantImage) {
+        await adminDeleteProductImage(product.id, variantImage.id);
+      }
+      await adminAttachProductImages(product.id, [
+        {
+          variant_id: variant.id,
+          url: uploaded.url,
+          alt_text: `${product.name} - ${label.trim() || variant.sku}`,
+          sort_order: product.images?.length ?? 0,
+        },
+      ]);
+      await onSaved();
+    } catch (err) {
+      onError(
+        err instanceof ApiError
+          ? err.message
+          : "No se pudo subir la foto de la variante",
+      );
+    } finally {
+      setUploadingPhoto(false);
+    }
+  }
+
+  async function handleDeleteVariant() {
+    onError("");
+    setSaving(true);
+    try {
+      await adminDeleteVariant(variant.id);
+      await onSaved();
+    } catch (err) {
+      onError(
+        err instanceof ApiError
+          ? err.message
+          : "No se pudo eliminar la variante",
+      );
     } finally {
       setSaving(false);
     }
@@ -162,11 +246,61 @@ function VariantRow({
   return (
     <div className="flex flex-col gap-2 rounded-md border border-border bg-background px-3 py-2.5 text-xs">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0 flex-1">
-          <span className="font-semibold text-foreground">
-            {Object.values(variant.attributes).join(" · ") || variant.sku}
-          </span>
-          <span className="ml-2 text-muted">({variant.sku})</span>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+          <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded border border-border bg-subtle">
+            {variantImage ? (
+              <Image
+                src={resolveAssetUrl(variantImage.url)}
+                alt={label || variant.sku}
+                fill
+                unoptimized
+                className="object-cover"
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center text-[9px] text-muted">
+                Sin foto
+              </div>
+            )}
+          </div>
+
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              aria-label="Nombre de variante"
+              className="w-36 rounded border border-border bg-surface px-2 py-1 font-semibold text-foreground"
+            />
+            <span className="text-muted">({variant.sku})</span>
+            <input
+              type="text"
+              value={barcode}
+              onChange={(e) => setBarcode(e.target.value)}
+              placeholder="Cód. barras"
+              aria-label="Código de barras de la variante"
+              className="w-32 rounded border border-border bg-surface px-2 py-1 font-mono text-foreground"
+            />
+            <label
+              className={`rounded border border-border px-2 py-1 text-[11px] font-medium hover:bg-subtle ${
+                uploadingPhoto
+                  ? "pointer-events-none opacity-50"
+                  : "cursor-pointer"
+              }`}
+            >
+              {uploadingPhoto
+                ? "Subiendo..."
+                : variantImage
+                  ? "Cambiar foto"
+                  : "Foto variante"}
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={uploadingPhoto}
+                className="sr-only"
+                onChange={handleVariantPhotoUpload}
+              />
+            </label>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -281,6 +415,17 @@ function VariantRow({
           >
             {saving ? "..." : "Guardar"}
           </button>
+
+          {canDelete && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleDeleteVariant()}
+              className="min-h-8 rounded border border-red-300 px-2.5 py-1.5 font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+            >
+              Quitar
+            </button>
+          )}
         </div>
       </div>
 
@@ -298,6 +443,164 @@ function VariantRow({
         </div>
       )}
     </div>
+  );
+}
+
+function AddVariantForm({
+  product,
+  onAdded,
+  onCancel,
+  onError,
+}: {
+  product: Product;
+  onAdded: () => Promise<void>;
+  onCancel: () => void;
+  onError: (msg: string) => void;
+}) {
+  const [label, setLabel] = useState("");
+  const [sku, setSku] = useState("");
+  const [barcode, setBarcode] = useState("");
+  const [pricePesos, setPricePesos] = useState("");
+  const [listPricePesos, setListPricePesos] = useState("");
+  const [costPesos, setCostPesos] = useState("");
+  const [stock, setStock] = useState("10");
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    const parsedPrice = parsePesosToCents(pricePesos);
+    if (!label.trim() || parsedPrice == null) return;
+    setSaving(true);
+    onError("");
+    try {
+      let imageUrl = "";
+      if (photoFile) {
+        const uploaded = await adminUploadImage(photoFile);
+        imageUrl = uploaded.url;
+      }
+      await adminAddVariant(product.id, {
+        sku: sku.trim(),
+        barcode: barcode.trim() || null,
+        price_cents: parsedPrice,
+        list_price_cents: parsePesosToCents(listPricePesos),
+        cost_cents: parsePesosToCents(costPesos),
+        stock: Math.max(0, Math.round(Number(stock) || 0)),
+        attributes: { presentacion: label.trim() },
+        image_url: imageUrl || undefined,
+      });
+      await onAdded();
+    } catch (err) {
+      onError(
+        err instanceof ApiError
+          ? err.message
+          : "No se pudo agregar la variante",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="space-y-2.5 rounded-md border border-dashed border-border bg-subtle/40 p-3 text-xs"
+    >
+      <div className="flex items-center justify-between">
+        <span className="font-semibold">Nueva variante para {product.name}</span>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="text-muted hover:text-foreground"
+        >
+          Cancelar
+        </button>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-3">
+        <input
+          type="text"
+          required
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+          placeholder="Variante (ej. Vainilla 500ml) *"
+          className="rounded border border-border bg-surface px-2.5 py-1.5"
+        />
+        <input
+          type="text"
+          value={sku}
+          onChange={(e) => setSku(e.target.value)}
+          placeholder="SKU (opcional)"
+          className="rounded border border-border bg-surface px-2.5 py-1.5"
+        />
+        <input
+          type="text"
+          value={barcode}
+          onChange={(e) => setBarcode(e.target.value)}
+          placeholder="Código de barras (único)"
+          className="rounded border border-border bg-surface px-2.5 py-1.5 font-mono"
+        />
+      </div>
+      <div className="grid gap-2 sm:grid-cols-4">
+        <input
+          type="number"
+          required
+          min="0"
+          step="any"
+          value={pricePesos}
+          onChange={(e) => setPricePesos(e.target.value)}
+          placeholder="Contado $ *"
+          className="rounded border border-border bg-surface px-2.5 py-1.5 tabular-nums"
+        />
+        <input
+          type="number"
+          min="0"
+          step="any"
+          value={listPricePesos}
+          onChange={(e) => setListPricePesos(e.target.value)}
+          placeholder="Lista $ (opcional)"
+          className="rounded border border-border bg-surface px-2.5 py-1.5 tabular-nums"
+        />
+        <input
+          type="number"
+          min="0"
+          step="any"
+          value={costPesos}
+          onChange={(e) => setCostPesos(e.target.value)}
+          placeholder="Costo $ (opcional)"
+          className="rounded border border-border bg-surface px-2.5 py-1.5 tabular-nums"
+        />
+        <input
+          type="number"
+          min="0"
+          value={stock}
+          onChange={(e) => setStock(e.target.value)}
+          placeholder="Stock"
+          className="rounded border border-border bg-surface px-2.5 py-1.5 tabular-nums"
+        />
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label className="inline-flex cursor-pointer items-center gap-2 rounded border border-border bg-surface px-2.5 py-1.5 hover:bg-subtle">
+          <span>
+            {photoFile
+              ? `Foto: ${photoFile.name}`
+              : "Foto propia de la variante (opcional)"}
+          </span>
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="sr-only"
+            onChange={(e) => setPhotoFile(e.target.files?.[0] ?? null)}
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={saving}
+          className="rounded bg-primary px-3 py-1.5 font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
+        >
+          {saving ? "Agregando..." : "Guardar variante"}
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -320,6 +623,10 @@ export function AdminCatalogTab() {
   const [listPricePesos, setListPricePesos] = useState("");
   const [stock, setStock] = useState("10");
   const [presentation, setPresentation] = useState("Estándar");
+  const [barcode, setBarcode] = useState("");
+  const [addingVariantProductId, setAddingVariantProductId] = useState<
+    string | null
+  >(null);
   const [stagedPhotos, setStagedPhotos] = useState<StagedPhoto[]>([]);
   const [creatingProduct, setCreatingProduct] = useState(false);
   const [uploadingProductId, setUploadingProductId] = useState<string | null>(
@@ -514,6 +821,7 @@ export function AdminCatalogTab() {
         name: trimmedName,
         description: description.trim(),
         sku: "",
+        barcode: barcode.trim() || null,
         price_cents: newPriceCents,
         list_price_cents: newListPriceCents,
         cost_cents: newCostCents,
@@ -541,6 +849,7 @@ export function AdminCatalogTab() {
       setListPricePesos("");
       setStock("10");
       setPresentation("Estándar");
+      setBarcode("");
       clearStagedPhotos();
       await loadCatalog();
     } catch (err) {
@@ -855,7 +1164,7 @@ export function AdminCatalogTab() {
           )}
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-3">
           <div>
             <label className="block text-xs font-medium text-muted">
               Stock inicial
@@ -878,6 +1187,18 @@ export function AdminCatalogTab() {
               onChange={(e) => setPresentation(e.target.value)}
               placeholder="Ej. Blanco Crudo · 18cm"
               className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-muted">
+              Código de barras (opcional)
+            </label>
+            <input
+              type="text"
+              value={barcode}
+              onChange={(e) => setBarcode(e.target.value)}
+              placeholder="Ej. 7791234567890"
+              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm"
             />
           </div>
         </div>
@@ -1047,6 +1368,17 @@ export function AdminCatalogTab() {
                       </label>
                       <button
                         type="button"
+                        onClick={() =>
+                          setAddingVariantProductId((prev) =>
+                            prev === product.id ? null : product.id,
+                          )
+                        }
+                        className="rounded border border-primary/40 bg-primary/5 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/10"
+                      >
+                        + Variante
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => void handleToggleActive(product)}
                         className="rounded border border-border px-2.5 py-1 text-xs hover:bg-subtle"
                       >
@@ -1070,10 +1402,24 @@ export function AdminCatalogTab() {
                     {product.variants?.map((variant) => (
                       <VariantRow
                         key={`${variant.id}-${variant.updated_at}`}
+                        product={product}
                         variant={variant}
+                        canDelete={(product.variants?.length ?? 0) > 1}
                         onSaved={loadCatalog}
+                        onError={setErrorMsg}
                       />
                     ))}
+                    {addingVariantProductId === product.id && (
+                      <AddVariantForm
+                        product={product}
+                        onAdded={async () => {
+                          setAddingVariantProductId(null);
+                          await loadCatalog();
+                        }}
+                        onCancel={() => setAddingVariantProductId(null)}
+                        onError={setErrorMsg}
+                      />
+                    )}
                   </div>
                 </div>
               </article>
