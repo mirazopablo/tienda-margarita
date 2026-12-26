@@ -988,7 +988,7 @@ paths:
     patch:
       tags: [AdminCatalog]
       security: [{ BearerAuth: [] }]
-      summary: Edición rápida de variante (precio, costo, stock, estado, barcode, min_stock)
+      summary: Edición rápida de variante (sku, precio, lista, costo, stock, estado, barcode, min_stock, atributos)
       parameters:
         - in: path
           name: id
@@ -1002,12 +1002,15 @@ paths:
               type: object
               required: [price_cents, stock, is_active]
               properties:
+                sku: { type: string }
                 price_cents: { type: integer, format: int64, minimum: 0 }
+                list_price_cents: { type: integer, format: int64, minimum: 0, nullable: true }
                 cost_cents: { type: integer, format: int64, minimum: 0, nullable: true, description: "Omitir para preservar el costo actual; enviar null para limpiarlo" }
                 stock: { type: integer, minimum: 0 }
                 is_active: { type: boolean }
                 barcode: { type: string, nullable: true }
                 min_stock: { type: integer, minimum: 0 }
+                attributes: { type: object, additionalProperties: { type: string } }
       responses:
         "200":
           description: Variante actualizada

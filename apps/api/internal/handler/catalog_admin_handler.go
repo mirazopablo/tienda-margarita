@@ -284,6 +284,7 @@ func (h *CatalogAdminHandler) AddVariant(w http.ResponseWriter, r *http.Request)
 func (h *CatalogAdminHandler) UpdateVariant(w http.ResponseWriter, r *http.Request) {
 	variantID := r.PathValue("id")
 	var req struct {
+		SKU            *string         `json:"sku"`
 		PriceCents     int64           `json:"price_cents"`
 		ListPriceCents json.RawMessage `json:"list_price_cents"`
 		CostCents      json.RawMessage `json:"cost_cents"`
@@ -311,6 +312,15 @@ func (h *CatalogAdminHandler) UpdateVariant(w http.ResponseWriter, r *http.Reque
 		Stock:      req.Stock,
 		IsActive:   req.IsActive,
 		MinStock:   req.MinStock,
+	}
+	if req.SKU != nil {
+		trimmedSKU := strings.TrimSpace(*req.SKU)
+		if trimmedSKU == "" {
+			writeError(w, http.StatusBadRequest, "sku must not be empty")
+			return
+		}
+		input.HasSKU = true
+		input.SKU = &trimmedSKU
 	}
 	if len(req.ListPriceCents) > 0 {
 		input.HasListPriceCents = true
@@ -368,7 +378,7 @@ func (h *CatalogAdminHandler) UpdateVariant(w http.ResponseWriter, r *http.Reque
 		switch {
 		case errors.Is(err, repository.ErrNotFound):
 			writeError(w, http.StatusNotFound, "variant not found")
-		case errors.Is(err, repository.ErrDuplicateBarcode):
+		case errors.Is(err, repository.ErrDuplicateBarcode), errors.Is(err, repository.ErrDuplicateSKU):
 			writeError(w, http.StatusConflict, err.Error())
 		default:
 			writeError(w, http.StatusInternalServerError, "failed to update variant")
