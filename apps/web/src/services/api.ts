@@ -432,10 +432,12 @@ export function adminDeleteProduct(id: string): Promise<void> {
 export function adminUpdateVariant(
   variantId: string,
   payload: {
+    sku?: string;
     price_cents: number;
     list_price_cents?: number | null;
     cost_cents?: number | null;
     stock: number;
+    min_stock?: number;
     is_active: boolean;
     barcode?: string | null;
     attributes?: Record<string, string>;

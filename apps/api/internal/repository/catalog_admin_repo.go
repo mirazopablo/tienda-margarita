@@ -64,6 +64,8 @@ type AdminVariantInput struct {
 }
 
 type AdminUpdateVariantInput struct {
+	SKU               *string
+	HasSKU            bool
 	PriceCents        int64
 	ListPriceCents    *int64
 	HasListPriceCents bool
@@ -790,21 +792,26 @@ func (r *CatalogAdminRepository) AddVariant(ctx context.Context, productID strin
 }
 
 func (r *CatalogAdminRepository) UpdateVariant(ctx context.Context, variantID string, input AdminUpdateVariantInput) (domain.ProductVariant, error) {
+	var cleanSKU string
+	if input.HasSKU && input.SKU != nil {
+		cleanSKU = strings.TrimSpace(*input.SKU)
+	}
 	var v domain.ProductVariant
 	err := r.pool.QueryRow(ctx, `
 		UPDATE product_variants
-		SET price_cents = $1,
-		    list_price_cents = CASE WHEN $2 THEN $3 ELSE list_price_cents END,
-		    cost_cents = CASE WHEN $4 THEN $5 ELSE cost_cents END,
-		    stock = $6,
-		    is_active = $7,
-		    barcode = CASE WHEN $8 THEN $9 ELSE barcode END,
-		    min_stock = COALESCE($10, min_stock),
-		    attributes = CASE WHEN $11 THEN $12 ELSE attributes END,
+		SET sku = CASE WHEN $1 THEN $2 ELSE sku END,
+		    price_cents = $3,
+		    list_price_cents = CASE WHEN $4 THEN $5 ELSE list_price_cents END,
+		    cost_cents = CASE WHEN $6 THEN $7 ELSE cost_cents END,
+		    stock = $8,
+		    is_active = $9,
+		    barcode = CASE WHEN $10 THEN $11 ELSE barcode END,
+		    min_stock = COALESCE($12, min_stock),
+		    attributes = CASE WHEN $13 THEN $14 ELSE attributes END,
 		    updated_at = NOW()
-		WHERE id = $13 AND deleted_at IS NULL
+		WHERE id = $15 AND deleted_at IS NULL
 		RETURNING id, product_id, sku, barcode, price_cents, list_price_cents, cost_cents, stock, min_stock, attributes, is_active, created_at, updated_at
-	`, input.PriceCents, input.HasListPriceCents, input.ListPriceCents, input.HasCostCents, input.CostCents, input.Stock, input.IsActive, input.HasBarcode, normalizeOptionalText(input.Barcode), input.MinStock, input.HasAttributes, input.Attributes, variantID).Scan(
+	`, input.HasSKU, cleanSKU, input.PriceCents, input.HasListPriceCents, input.ListPriceCents, input.HasCostCents, input.CostCents, input.Stock, input.IsActive, input.HasBarcode, normalizeOptionalText(input.Barcode), input.MinStock, input.HasAttributes, input.Attributes, variantID).Scan(
 		&v.ID, &v.ProductID, &v.SKU, &v.Barcode, &v.PriceCents, &v.ListPriceCents, &v.CostCents, &v.Stock, &v.MinStock,
 		&v.Attributes, &v.IsActive, &v.CreatedAt, &v.UpdatedAt,
 	)

@@ -84,7 +84,9 @@ function VariantRow({
   const [label, setLabel] = useState(
     Object.values(variant.attributes ?? {}).join(" · ") || variant.sku,
   );
+  const [sku, setSku] = useState(variant.sku);
   const [barcode, setBarcode] = useState(variant.barcode ?? "");
+  const [isActive, setIsActive] = useState(variant.is_active);
   const [pricingMode, setPricingMode] = useState<PricingMode>("direct");
   const [costPesos, setCostPesos] = useState(
     centsToPesosInput(variant.cost_cents),
@@ -103,6 +105,7 @@ function VariantRow({
     return pct == null ? "" : String(pct);
   });
   const [stock, setStock] = useState(String(variant.stock));
+  const [minStock, setMinStock] = useState(String(variant.min_stock ?? 0));
   const [saving, setSaving] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
@@ -170,16 +173,19 @@ function VariantRow({
     setSaving(true);
     onError("");
     try {
+      const trimmedSKU = sku.trim();
       const nextAttrs: Record<string, string> = {
         ...(variant.attributes ?? {}),
-        [primaryAttrKey]: label.trim() || variant.sku,
+        [primaryAttrKey]: label.trim() || trimmedSKU || variant.sku,
       };
       await adminUpdateVariant(variant.id, {
+        sku: trimmedSKU || variant.sku,
         price_cents: parsedPriceCents,
         list_price_cents: parsedListPriceCents,
         cost_cents: parsedCostCents,
         stock: Math.max(0, Math.round(Number(stock) || 0)),
-        is_active: variant.is_active,
+        min_stock: Math.max(0, Math.round(Number(minStock) || 0)),
+        is_active: isActive,
         barcode: barcode.trim() || null,
         attributes: nextAttrs,
       });
@@ -192,6 +198,24 @@ function VariantRow({
       );
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleRemoveVariantPhoto() {
+    if (!variantImage) return;
+    setUploadingPhoto(true);
+    onError("");
+    try {
+      await adminDeleteProductImage(product.id, variantImage.id);
+      await onSaved();
+    } catch (err) {
+      onError(
+        err instanceof ApiError
+          ? err.message
+          : "No se pudo quitar la foto de la variante",
+      );
+    } finally {
+      setUploadingPhoto(false);
     }
   }
 
@@ -271,7 +295,14 @@ function VariantRow({
               aria-label="Nombre de variante"
               className="w-36 rounded border border-border bg-surface px-2 py-1 font-semibold text-foreground"
             />
-            <span className="text-muted">({variant.sku})</span>
+            <input
+              type="text"
+              value={sku}
+              onChange={(e) => setSku(e.target.value)}
+              placeholder="SKU"
+              aria-label="SKU de la variante"
+              className="w-28 rounded border border-border bg-surface px-2 py-1 font-mono text-foreground"
+            />
             <input
               type="text"
               value={barcode}
@@ -299,6 +330,25 @@ function VariantRow({
                 className="sr-only"
                 onChange={handleVariantPhotoUpload}
               />
+            </label>
+            {variantImage && (
+              <button
+                type="button"
+                disabled={uploadingPhoto}
+                onClick={() => void handleRemoveVariantPhoto()}
+                className="rounded border border-border px-2 py-1 text-[11px] text-muted hover:bg-subtle hover:text-foreground disabled:opacity-50"
+              >
+                Quitar foto
+              </button>
+            )}
+            <label className="inline-flex items-center gap-1 text-[11px] font-medium text-foreground">
+              <input
+                type="checkbox"
+                checked={isActive}
+                onChange={(e) => setIsActive(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-border"
+              />
+              Activa
             </label>
           </div>
         </div>
@@ -404,6 +454,18 @@ function VariantRow({
               value={stock}
               onChange={(e) => setStock(e.target.value)}
               className="w-16 rounded border border-border bg-surface px-2 py-1.5 text-base tabular-nums text-foreground sm:py-1 sm:text-xs"
+            />
+          </label>
+
+          <label className="flex items-center gap-1 text-muted">
+            Mín.
+            <input
+              type="number"
+              min="0"
+              value={minStock}
+              onChange={(e) => setMinStock(e.target.value)}
+              aria-label="Stock mínimo"
+              className="w-14 rounded border border-border bg-surface px-2 py-1.5 text-base tabular-nums text-foreground sm:py-1 sm:text-xs"
             />
           </label>
 
