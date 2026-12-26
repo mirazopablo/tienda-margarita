@@ -178,5 +178,19 @@ func TestCatalogAdminHandler_UpdateVariantAttributesValidation(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d (%s)", rec.Code, rec.Body.String())
 	}
+
+	reqBlankSKU := httptest.NewRequest(
+		http.MethodPatch,
+		"/api/v1/admin/variants/var-1",
+		strings.NewReader(`{"sku":"   ","price_cents":100000,"stock":5,"is_active":true}`),
+	)
+	reqBlankSKU.SetPathValue("id", "var-1")
+	recBlankSKU := httptest.NewRecorder()
+
+	h.UpdateVariant(recBlankSKU, reqBlankSKU)
+
+	if recBlankSKU.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for blank sku, got %d (%s)", recBlankSKU.Code, recBlankSKU.Body.String())
+	}
 }
 
